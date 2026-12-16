@@ -1,41 +1,27 @@
-# GTAVSWITCH360: GTA V on the Nintendo Switch, with frame generation
+# GTAVSWITCH360
 
-**GTAVSWITCH360** is a downstream of [LoLrD's gtav-nx](https://github.com/LoLrD/gtav-nx) (its README follows below)
-that adds:
-
-- **LSFG frame generation** (30 real → 60 shown), ported from lemasterxar5's
-  [blacklight_reswitch](https://github.com/lemasterxar5/blacklight_reswitch) (lsfg-deko3d by PalindromicBreadLoaf),
-  with shaders made on your own computer from **your own** Lossless Scaling `Lossless.dll` (3.2.2 or later).
-- **A real/shown FPS counter** in the top-left corner.
-- **Steadier handheld settings**: dynamic resolution 432-648 lines against a fixed 26 ms GPU budget that leaves frame
-  generation its share, and stronger FSR 1 sharpening.
-- **A converter app for macOS** ([docs/converter.md](docs/converter.md)): choose your Xbox 360 disc images and Title
-  Update 27, your `Lossless.dll` and your console's `prod.keys`, and it builds everything into an SD-card folder: the
-  NRO, its shader cache, the frame generation shaders and a HOME menu icon.
-
-Planned: **SwitchWarp**, a native camera reprojection in the spirit of NVIDIA Reflex 2's Frame Warp, based on xPoiler's
-[Reshade-Asynchronous-Reprojection](https://github.com/xPoiler/Reshade-Asynchronous-Reprojection). See
-[PROGRESS.md](PROGRESS.md) for what has been measured on a Switch Lite so far.
-
-The same rules as upstream apply, without exception: **no game files, no generated game code, no NRO, no shader cache,
-no Lossless Scaling files and no console keys are in this repository or its releases.** You build everything from your
-own copies, on your own computer.
-
----
-
-# gtav-nx: GTA V on the Nintendo Switch (homebrew)
-
-Grand Theft Auto V (Xbox 360, Title Update 27) statically recompiled to ARM64 with
-[ReXGlue](https://github.com/rexglue/rexglue-sdk) and drawn with the Renut renderer on deko3d, for the original
-Nintendo Switch. No emulator. Built on [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
+**Grand Theft Auto V running natively on the Nintendo Switch and Switch Lite, with frame generation, built from your
+own Xbox 360 copy.** No emulator.
 
 > [!WARNING]
-> **The project is not finished.** Version 0.1.0 is an early version: there are still many rendering bugs, the
-> performance is not where it should be yet, and the game can crash.
+> **Early version.** Rain is not shown, some rendering bugs remain and the game can crash.
+
+## What GTAVSWITCH360 adds
+
+- **Frame generation on the Switch**: LSFG at 30 real → 60 shown, with shaders made on your own computer from **your
+  own** Lossless Scaling `Lossless.dll` (3.2.2 or later). Measured on a Switch Lite: [PROGRESS.md](PROGRESS.md).
+- **Real / shown FPS counter** in the top-left corner, so you see both the game's frames and the frames on screen.
+- **Handheld settings tuned for frame generation**: dynamic resolution between 432 and 648 lines against a fixed GPU
+  budget that leaves frame generation its share, and a sharper FSR 1 picture.
+- **One-click converter for macOS** ([docs/converter.md](docs/converter.md)): pick your Xbox 360 disc images and Title
+  Update 27, your `Lossless.dll` and your console's `prod.keys`; it builds the game, its shader cache, the frame
+  generation shaders and a native-looking HOME menu icon into a ready SD-card folder. Windows: planned.
+- **Coming next: SwitchWarp**, a camera reprojection in the spirit of NVIDIA Reflex 2's Frame Warp: the picture follows
+  your stick at the screen's refresh rate, with or without frame generation.
 
 **No game is included, ever.** Not in this repository, not in any release, and there is no ready-made NRO. You bring
-your own Xbox 360 discs and Title Update 27, and build the NRO on your own computer with one Docker command
-([docs/building-gtav.md](docs/building-gtav.md)). Everything made from your discs stays with you.
+your own discs, Title Update 27, `Lossless.dll` and keys; everything made from them stays on your computer and your SD
+card.
 
 > [!WARNING]
 > **Forking, mirroring or sharing builds?** Read [Keeping it clean](#keeping-it-clean-rules-for-forks-and-downstream-releases)
@@ -72,8 +58,8 @@ missions just as the game refuses its codes) and the achievements list.
 
 ## Performance
 
-Handheld, 768x432, 50% density, stock clocks (no overclock), started from the HOME menu icon, measured with the
-port's benchmark script (fixed places and a fixed drive). The 1% low is the frame rate of the slowest 1% of frames.
+Without frame generation: handheld, 768x432, 50% density, stock clocks (no overclock), started from the HOME menu icon,
+measured with the gtav-nx 0.1.0 benchmark script (fixed places and a fixed drive). The 1% low is the frame rate of the slowest 1% of frames.
 
 | Place | Median fps | 1% low |
 | --- | --- | --- |
@@ -93,6 +79,8 @@ Started from its own HOME menu icon, the game gets the Switch's fourth CPU core.
 
 ## Building and installing
 
+**Easiest on a Mac: the converter app** ([docs/converter.md](docs/converter.md)). Otherwise, by hand:
+
 The short version, with Docker installed (Windows, Linux or macOS; this way is not tested from start to finish yet,
 the guide also has the macOS way the project's own builds use):
 
@@ -105,16 +93,21 @@ Then copy `out/sd/switch/gtav-nx/` (the NRO and its shader cache, `deko3d_shader
 card. When you update, replace both files together. The whole guide, with how to make the game folder from your
 discs: [docs/building-gtav.md](docs/building-gtav.md).
 
-## Credits
+## Built on
 
-- [gtav-recomp](https://github.com/andrewnakas/gtav-recomp) by Andrew Nakas: the recompilation this port started from.
+GTAVSWITCH360 stands on these open-source projects; their licences and notices are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+- [gtav-nx](https://github.com/LoLrD/gtav-nx) (LoLrD), from [gtav-recomp](https://github.com/andrewnakas/gtav-recomp)
+  (Andrew Nakas): the GTA V recompilation.
 - [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) and
-  [katamari-nx](https://github.com/ChanseyIsTheBest/katamari-nx): the base this port is built on, with the fixes and
-  optimisations of the other Switch ports of Xbox 360 games. Its own documentation is in [docs/](docs/).
-- [reNut](https://github.com/masterspike52/reNut): the Direct3D-level renderer.
-- [ReXGlue](https://github.com/rexglue/rexglue-sdk): the recompiler and SDK.
-- [plume](https://github.com/renderbag/plume), [XenosRecomp](https://github.com/hedge-dev/XenosRecomp),
-  [devkitPro](https://devkitpro.org) and deko3d.
+  [katamari-nx](https://github.com/ChanseyIsTheBest/katamari-nx), [reNut](https://github.com/masterspike52/reNut),
+  [ReXGlue](https://github.com/rexglue/rexglue-sdk), [plume](https://github.com/renderbag/plume),
+  [XenosRecomp](https://github.com/hedge-dev/XenosRecomp), [devkitPro](https://devkitpro.org) and deko3d.
+- [blacklight_reswitch](https://github.com/lemasterxar5/blacklight_reswitch) and lsfg-deko3d: the LSFG runtime and
+  shader preparer. Lossless Scaling is THS's; this project is not affiliated with it.
+- [Reshade-Asynchronous-Reprojection](https://github.com/xPoiler/Reshade-Asynchronous-Reprojection): the reference for
+  SwitchWarp (planned).
 
 ## Keeping it clean: rules for forks and downstream releases
 
