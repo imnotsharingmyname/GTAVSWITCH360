@@ -20,4 +20,7 @@ void Drain();
 // The thread that owns Renut's queue, after the frame's submit: Renut's picture in 'real' (the swap chain's size and
 // format) through the generator to the present thread (colosia-nx's presentation).
 void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real);
+// GTAVSWITCH360 (2026-12-16): the images really presented over the last second, real and all (real + generated), for
+// the FPS overlay. false while LSFG has presented nothing for 2 s.
+bool OverlayFps(float &real, float &shown);
 }  // namespace renut::gpu::lsfg_present

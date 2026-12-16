@@ -11,6 +11,12 @@ REXCVAR_DECLARE(bool, deadpool_fps_overlay_skip_empty);  // renut_engine/FPS.cpp
 #include <vector>
 #include <string>
 
+#if defined(GTAV_LSFG)
+namespace renut::gpu::lsfg_present {
+bool OverlayFps(float &real, float &shown);  // GTAVSWITCH360 (2026-12-16): lsfg_present.cpp
+}
+#endif
+
 inline double cpuMS;
 inline double gpuMS;
 inline int flock;
@@ -82,6 +88,25 @@ public:
         ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0.55f);
         ImGui::Begin("##FPSOverlay", nullptr, flags);
+
+#if defined(GTAV_LSFG)
+        // GTAVSWITCH360 (2026-12-16, the user: "add frame gen fps shown"): with LSFG presenting, the game's real frames
+        // and every image on the screen (real + generated), over the last second.
+        {
+            float lsfg_real = 0.0f, lsfg_shown = 0.0f;
+            if (renut::gpu::lsfg_present::OverlayFps(lsfg_real, lsfg_shown)) {
+                const auto tint = [](float fps, float good) {
+                    return fps >= good - 1.5f ? ImVec4(0.2f, 1.0f, 0.2f, 1.0f)
+                           : fps >= good * 0.85f ? ImVec4(1.0f, 0.9f, 0.0f, 1.0f)
+                                                : ImVec4(1.0f, 0.15f, 0.15f, 1.0f);
+                };
+                ImGui::TextColored(tint(lsfg_real, 30.0f), "%.0f FPS real", lsfg_real);
+                ImGui::TextColored(tint(lsfg_shown, 60.0f), "%.0f FPS shown (frame gen)", lsfg_shown);
+                ImGui::End();
+                return;
+            }
+        }
+#endif
 
         for (auto& counter : fpsManager->counters) {
             float fps = counter->averageFps;

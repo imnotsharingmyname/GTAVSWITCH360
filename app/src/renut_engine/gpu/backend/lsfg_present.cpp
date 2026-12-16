@@ -540,6 +540,11 @@ State g_state;
 
 uint64_t NowNs() { return armTicksToNs(armGetSystemTick()); }
 
+// GTAVSWITCH360 (2026-12-16): OverlayFps's figures (tenths of a frame a second), written by the present thread once a
+// second.
+std::atomic<uint32_t> g_overlay_real_x10{0}, g_overlay_shown_x10{0};
+std::atomic<uint64_t> g_overlay_ns{0};
+
 void Blit(DkCmdBuf cmd, const DkImage &src, uint32_t sw, uint32_t sh, const DkImage &dst, uint32_t dw, uint32_t dh) {
   DkImageView sv, dv;
   dkImageViewDefaults(&sv, &src);
@@ -601,6 +606,22 @@ void PresentWorker() {
       }
       (generated ? gens : reals) += 1;
       last = t;
+      {  // GTAVSWITCH360 (2026-12-16): the FPS overlay's one-second figures
+        static uint64_t ov_start = 0;
+        static uint32_t ov_real = 0, ov_all = 0;
+        ov_real += generated ? 0u : 1u;
+        ++ov_all;
+        if (!ov_start)
+          ov_start = t;
+        if (t - ov_start >= 1000000000ull) {
+          const double s = double(t - ov_start) / 1e9;
+          g_overlay_real_x10.store(uint32_t(ov_real * 10.0 / s + 0.5), std::memory_order_relaxed);
+          g_overlay_shown_x10.store(uint32_t(ov_all * 10.0 / s + 0.5), std::memory_order_relaxed);
+          g_overlay_ns.store(t, std::memory_order_release);
+          ov_start = t;
+          ov_real = ov_all = 0;
+        }
+      }
       if (!start)
         start = t;
       if (t - start >= 10000000000ull) {
@@ -876,6 +897,15 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real) {
     st.real = st.shown = 0;
     st.report_ns = now;
   }
+}
+
+bool OverlayFps(float &real, float &shown) {
+  const uint64_t at = g_overlay_ns.load(std::memory_order_acquire);
+  if (!at || NowNs() - at > 2000000000ull)
+    return false;
+  real = float(g_overlay_real_x10.load(std::memory_order_relaxed)) / 10.0f;
+  shown = float(g_overlay_shown_x10.load(std::memory_order_relaxed)) / 10.0f;
+  return true;
 }
 
 }  // namespace renut::gpu::lsfg_present
