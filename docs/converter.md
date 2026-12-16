@@ -17,14 +17,21 @@ icon.
 - Xcode command line tools (`xcode-select --install`), [Homebrew](https://brew.sh) with
   `brew install cmake ninja python git node`, and [OrbStack](https://orbstack.dev) (or Docker Desktop) running.
 
-## Building the app
+## Getting the app
+
+**Ready-made:** download `GTAVSWITCH360-Converter-macOS-<version>.zip` from the repository's Releases page. It holds
+only the app; on its first run it downloads this source to `~/Library/Application Support/GTAVSWITCH360/source` and
+builds there (about 40 GB after the first build). It is not notarised: open it the first time with right-click › Open.
+
+## Building the app yourself
 
 ```bash
-tools/converter/app/build_launcher.sh
+tools/converter/app/build_launcher.sh             # runs this checkout; installed to ~/Applications
+tools/converter/app/build_launcher.sh --release   # the release zip, in out/release/
 ```
 
-It builds `out/GTAVSWITCH360 Converter.app` and copies it to `~/Applications`. The app runs
-`tools/converter/convert.sh` from this checkout, so build it again if you move the repository. The script works on its
+The development build runs `tools/converter/convert.sh` from this checkout (build it again if you move the
+repository); the release build downloads the source itself. The script works on its
 own too:
 
 ```bash

@@ -99,14 +99,32 @@ if [ ! -x "$ROOT/out/deko3d_tools/spirv-cross-build/spirv-cross" ] || [ ! -x "$R
 fi
 DXCDIR="$ROOT/app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin"
 if [ ! -x "$DXCDIR/bin/arm64/dxc-macos" ] || [ ! -f "$DXCDIR/lib/arm64/libdxcompiler.dylib" ]; then
-  echo "   building DXC 1.8.2407 for macOS (once; this one takes a while)"
-  run dxc bash "$DXCDIR/build-macos.sh" v1.8.2407
-  built_dxc=$(find "$DXCDIR" -name dxc-macos-universal -type f | head -1)
-  built_lib=$(find "$DXCDIR" -name libdxcompiler.dylib -type f -not -path "*/lib/arm64/*" | head -1)
-  [ -n "$built_dxc" ] && [ -n "$built_lib" ] || fail "DXC built but its files were not found: see out/converter/logs/dxc.log"
+  # Our own build rather than dxc-bin/build-macos.sh: arm64 only and no tests (about half the time), it keeps the
+  # source for a retry. DXC 1.8's CMake files need CMake 3 (CMake 4 removed policies they set), so a CMake 3.31 goes
+  # into the project's Python environment for it alone, and newer Xcode compilers need DXC's old LLVM headers' std
+  # specialisations allowed (-Wno-invalid-specialization).
+  echo "   building DXC 1.8.2407 for this Mac (once; 15-40 minutes)"
+  DXCSRC="$ROOT/out/converter/DirectXShaderCompiler"
+  DXCBUILD="$ROOT/out/converter/dxc-build"
+  if [ ! -f "$DXCSRC/.dxc-ready" ]; then
+    rm -rf "$DXCSRC"
+    run dxc-clone git clone -q --depth 1 -b v1.8.2407 https://github.com/microsoft/DirectXShaderCompiler.git "$DXCSRC"
+    run dxc-submodules git -C "$DXCSRC" submodule update -q --init --depth 1
+    touch "$DXCSRC/.dxc-ready"
+  fi
+  [ -x "$ROOT/out/venv/bin/cmake" ] && "$ROOT/out/venv/bin/cmake" --version | grep -q "version 3\." ||
+    run cmake3 "$PY" -m pip install "cmake>=3.27,<4"
+  run dxc-configure "$ROOT/out/venv/bin/cmake" -S "$DXCSRC" -B "$DXCBUILD" -G Ninja \
+    -C "$DXCSRC/cmake/caches/PredefinedParams.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DSPIRV_BUILD_TESTS=OFF -DLLVM_INCLUDE_TESTS=OFF -DCLANG_INCLUDE_TESTS=OFF \
+    "-DCMAKE_CXX_FLAGS=-Wno-invalid-specialization -Wno-error=invalid-specialization -Wno-deprecated-declarations"
+  run dxc ninja -C "$DXCBUILD" -j "$JOBS" dxc dxcompiler
   mkdir -p "$DXCDIR/bin/arm64" "$DXCDIR/lib/arm64"
-  cp "$built_dxc" "$DXCDIR/bin/arm64/dxc-macos"
-  cp "$built_lib" "$DXCDIR/lib/arm64/libdxcompiler.dylib"
+  cp "$DXCBUILD/bin/dxc" "$DXCDIR/bin/arm64/dxc-macos"
+  cp "$DXCBUILD/lib/libdxcompiler.dylib" "$DXCDIR/lib/arm64/libdxcompiler.dylib"
+  install_name_tool -add_rpath "@executable_path/../../lib/arm64" "$DXCDIR/bin/arm64/dxc-macos" 2>/dev/null || true
+  codesign --force --sign - "$DXCDIR/bin/arm64/dxc-macos" "$DXCDIR/lib/arm64/libdxcompiler.dylib" > /dev/null 2>&1 || true
+  "$DXCDIR/bin/arm64/dxc-macos" --help > /dev/null 2>&1 || fail "DXC was built but does not run: see out/converter/logs/dxc.log"
 fi
 echo "   ready"
 

@@ -14,13 +14,19 @@ struct ConverterApp: App {
     }
 }
 
-/// The repository the app was built from (build_launcher.sh writes it into the bundle).
-func repositoryRoot() -> String {
-    if let url = Bundle.main.url(forResource: "repo_path", withExtension: "txt"),
-       let text = try? String(contentsOf: url, encoding: .utf8) {
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    return FileManager.default.currentDirectoryPath
+/// A development build runs the checkout it was built from (build_launcher.sh writes repo_path.txt into it). The
+/// release app has no such file: its bootstrap.sh downloads the source to Application Support and runs it from there.
+func developmentRoot() -> String? {
+    guard let url = Bundle.main.url(forResource: "repo_path", withExtension: "txt"),
+          let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+    let path = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return FileManager.default.fileExists(atPath: path + "/tools/converter/convert.sh") ? path : nil
+}
+
+/// Where the release app keeps the source, its tools and its build caches (40 GB or so after the first build).
+func releaseSourceFolder() -> String {
+    let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+    return base.appendingPathComponent("GTAVSWITCH360/source").path
 }
 
 final class Converter: ObservableObject {
@@ -35,21 +41,23 @@ final class Converter: ObservableObject {
 
     func start(xbox: String, lossless: String, keys: String, out: String, jobs: Int) {
         log = ""; step = 0; stepTitle = ""; result = nil; failure = nil
-        let root = repositoryRoot()
-        let script = root + "/tools/converter/convert.sh"
-        guard FileManager.default.fileExists(atPath: script) else {
-            failure = "convert.sh not found in \(root). Rebuild the app from the repository."
-            return
-        }
-        var args = [script, "--xbox", xbox, "--out", out, "--jobs", String(jobs)]
+        var args = ["--xbox", xbox, "--out", out, "--jobs", String(jobs)]
         if !lossless.isEmpty { args += ["--lossless", lossless] }
         if !keys.isEmpty { args += ["--keys", keys] }
 
         let p = Process()
         // caffeinate: the Mac stays awake for the hour or two of the first build.
         p.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
-        p.arguments = ["-i", "/bin/bash"] + args
-        p.currentDirectoryURL = URL(fileURLWithPath: root)
+        if let root = developmentRoot() {
+            p.arguments = ["-i", "/bin/bash", root + "/tools/converter/convert.sh"] + args
+            p.currentDirectoryURL = URL(fileURLWithPath: root)
+        } else if let bootstrap = Bundle.main.path(forResource: "bootstrap", ofType: "sh") {
+            p.arguments = ["-i", "/bin/bash", bootstrap, releaseSourceFolder()] + args
+            p.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory())
+        } else {
+            failure = "This app is incomplete (no bootstrap.sh inside). Download it again."
+            return
+        }
         var env = ProcessInfo.processInfo.environment
         let home = NSHomeDirectory()
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(home)/.orbstack/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -84,9 +92,22 @@ final class Converter: ObservableObject {
 
     func stop() {
         guard let p = process, p.isRunning else { return }
-        // The whole group: bash, ninja, docker and the compilers under them.
-        kill(-p.processIdentifier, SIGTERM)
+        // Everything under it too: bash, ninja, docker and the compilers (deepest first).
+        for pid in descendants(of: p.processIdentifier).reversed() { kill(pid, SIGTERM) }
         p.terminate()
+    }
+
+    private func descendants(of pid: Int32) -> [Int32] {
+        let pgrep = Process()
+        pgrep.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        pgrep.arguments = ["-P", String(pid)]
+        let out = Pipe()
+        pgrep.standardOutput = out
+        guard (try? pgrep.run()) != nil else { return [] }
+        pgrep.waitUntilExit()
+        let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let children = text.split(separator: "\n").compactMap { Int32($0) }
+        return children.flatMap { [$0] + descendants(of: $0) }
     }
 
     private func consume(_ text: String) {
