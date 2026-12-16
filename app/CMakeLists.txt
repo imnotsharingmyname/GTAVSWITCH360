@@ -1250,3 +1250,26 @@ if(REXGLUE_PLATFORM_SWITCH AND BANJO_SWITCH_RENDERER_LINES)
     set_source_files_properties(src/me/me_native_system.cpp src/me/masseffect/masseffect_native_draws.cpp
         src/me/masseffect/masseffect_native_targets.cpp PROPERTIES COMPILE_OPTIONS "-g1")
 endif()
+
+# GTAVSWITCH360 (2026-12-15): LSFG frame generation, ported from blacklight_reswitch 1ffb5a82 (its prototype-nx block):
+# lsfg-deko3d (PalindromicBreadLoaf, GPL-3.0-or-later), its runtime subset; the frame generator in
+# src/renut_engine/gpu/backend/lsfg_present.cpp; the 25 x2 / 20 x2 hold in src/katamari_keys.cpp. The shader cache comes
+# from the player's own Lossless.dll, prepared on the PC, and only lives on the SD (sdmc:/config/lsfg/Cache/Deko3D or
+# sdmc:/switch/gtav-nx/lsfg/Cache): never in this tree. Off by default at run time (gtav_lsfg_mode = 0).
+option(GTAV_LSFG "LSFG frame generation on deko3d (Switch)" ON)
+if(PLUME_DEKO3D AND GTAV_LSFG)
+    set(_lsfg_dir "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lsfg-deko3d")
+    add_library(lsfg_deko3d STATIC
+        "${_lsfg_dir}/src/binding.cpp" "${_lsfg_dir}/src/cache_format.cpp" "${_lsfg_dir}/src/cache_load.cpp"
+        "${_lsfg_dir}/src/cache_store.cpp" "${_lsfg_dir}/src/dksh.cpp" "${_lsfg_dir}/src/error.cpp"
+        "${_lsfg_dir}/src/image_graph.cpp" "${_lsfg_dir}/src/layout.cpp" "${_lsfg_dir}/src/pe_resources.cpp"
+        "${_lsfg_dir}/src/schedule.cpp" "${_lsfg_dir}/src/sha256.cpp" "${_lsfg_dir}/src/shader_set.cpp"
+        "${_lsfg_dir}/src/spirv_module.cpp")
+    target_include_directories(lsfg_deko3d PUBLIC "${_lsfg_dir}/include")
+    target_compile_features(lsfg_deko3d PUBLIC cxx_std_20)
+    target_link_libraries(banjo_renut_gpu PRIVATE lsfg_deko3d)
+    target_sources(banjo_renut_gpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/renut_engine/gpu/backend/lsfg_present.cpp")
+    target_compile_definitions(banjo_renut_gpu PRIVATE GTAV_LSFG=1)
+    target_compile_definitions(renut PRIVATE GTAV_LSFG=1)
+    target_link_libraries(renut PRIVATE lsfg_deko3d)
+endif()

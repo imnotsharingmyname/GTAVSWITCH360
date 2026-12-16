@@ -78,6 +78,10 @@ int FrameCapSetting() {
 // blur-nx (2026-11-18, the game menu): the cap chosen in the menu, from the next frame (-1: frame_cap's, read at start).
 // The key itself stays as read (a string another thread would be writing); the menu writes the player's file.
 static std::atomic<int> g_frame_cap_live{-1};
+#if defined(GTAV_LSFG)
+// GTAVSWITCH360 (2026-12-15): LSFG's 25 x2 / 20 x2 hold (lsfg_present.cpp Planned writes it; 0: none).
+std::atomic<int> g_prototype_lsfg_hold_fps{0};
+#endif
 // pgr3-nx (2026-12-01): -2 is "Game" (the game's presentation interval).
 void BlurSetFrameCapLive(int fps) {
   g_frame_cap_live.store(fps == -2 ? -2 : fps < 0 ? 0 : fps, std::memory_order_relaxed);
@@ -94,9 +98,15 @@ void renutFrameLimit() {
   using clock = std::chrono::steady_clock;
   static const int configured = FrameCapSetting();
   const int live = g_frame_cap_live.load(std::memory_order_relaxed);
-  const int fps = live >= 0 ? live
-                  : (live == -2 || configured < 0) ? g_game_interval_fps.load(std::memory_order_relaxed)  // "Game"
-                                                   : configured;
+  int fps = live >= 0 ? live
+            : (live == -2 || configured < 0) ? g_game_interval_fps.load(std::memory_order_relaxed)  // "Game"
+                                             : configured;
+#if defined(GTAV_LSFG)
+  // GTAVSWITCH360 (2026-12-15, blacklight_reswitch's prototype_keys.cpp): LSFG's 25 x2 / 20 x2 hold the game at that
+  // rate at most (a lower player cap stays); lsfg_present.cpp's Planned sets it each frame, 0 otherwise.
+  if (const int hold = g_prototype_lsfg_hold_fps.load(std::memory_order_relaxed); hold > 0 && (fps <= 0 || fps > hold))
+    fps = hold;
+#endif
   // pacman-nx (2026-11-03, pacman_vblank_display_sync, futari-nx's): with no frame cap the display's refresh starts the
   // game's next frame (display_sync.h). The game's speed follows its frames.
   if (fps <= 0) {

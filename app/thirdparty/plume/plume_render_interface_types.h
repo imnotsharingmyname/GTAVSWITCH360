@@ -474,7 +474,10 @@ namespace plume {
             DEPTH_TARGET = 1U << 1,
             STORAGE = 1U << 2,
             UNORDERED_ACCESS = 1U << 3,
-            CUBE = 1U << 4
+            CUBE = 1U << 4,
+            // GTAVSWITCH360 (2026-12-15, blacklight_reswitch's plume): deko3d, a render target without HwCompression
+            // (LSFG copies the image with its own commands).
+            NO_COMPRESSION = 1U << 5
         };
     };
 

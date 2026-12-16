@@ -51,6 +51,12 @@ this repository (`app/`, `tools/`, `docs/`) is GPL-3.0 (`LICENSE`).
   name table and Dear ImGui's docs/FONTS.md say). The default ("System") is the console's own shared font, read at run
   time, not shipped.
 - **deko3d** (devkitPro): zlib, linked from devkitPro's portlibs.
+- **lsfg-deko3d** (`app/thirdparty/lsfg-deko3d`, by PalindromicBreadLoaf, its runtime subset as NaGaa95's Cemu-nx 1.3.3
+  and lemasterxar5's celosia-nx ship it): GPL-3.0-or-later, its `LICENSE` file. The LSFG frame generator around it
+  (`app/src/renut_engine/gpu/backend/lsfg_present.cpp`) and its present hooks are taken from lemasterxar5's
+  [blacklight_reswitch](https://github.com/lemasterxar5/blacklight_reswitch) (GPL-3.0) at 1ffb5a82. LSFG's shaders are
+  not included: they are made by the player from their own copy of Lossless Scaling's `Lossless.dll` and live only on
+  their SD card. Lossless Scaling is THS's; this project is not affiliated with it.
 
 ## Libraries
 
