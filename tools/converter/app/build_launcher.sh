@@ -52,11 +52,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+xattr -cr "$APP"
 codesign --force --deep --sign - "$APP" > /dev/null
 if [ $RELEASE = 1 ]; then
   ZIP="$DIR/GTAVSWITCH360-Converter-macOS-$VERSION.zip"
   rm -f "$ZIP"
-  ditto -c -k --keepParent "$APP" "$ZIP"
+  ditto -c -k --norsrc --noextattr --noacl --keepParent "$APP" "$ZIP"
   (cd "$DIR" && shasum -a 256 "$(basename "$ZIP")" > "$(basename "$ZIP").sha256")
   cat "$ZIP.sha256"
   echo "release: $ZIP"
