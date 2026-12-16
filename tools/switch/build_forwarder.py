@@ -103,7 +103,7 @@ NACP_ID_FIELDS = (0x3038, 0x3078) + tuple(range(0x30B0, 0x30F0, 8)) + (0x30F8,)
 NACP_AOC_BASE = 0x3070
 
 
-def patch_nacp(nacp, name=None, display_version=None, title_id=None):
+def patch_nacp(nacp, name=None, display_version=None, title_id=None, publisher=None):
     if len(nacp) != 0x4000:
         raise PackError("the NRO's NACP is not 0x4000 bytes")
     nacp = bytearray(nacp)
@@ -125,6 +125,11 @@ def patch_nacp(nacp, name=None, display_version=None, title_id=None):
         for lang in range(16):
             entry = lang * 0x300
             nacp[entry:entry + 0x200] = raw + bytes(0x200 - len(raw))
+    if publisher:  # GTAVSWITCH360 (2026-12-15): the HOME menu's second line, after each language's name
+        raw = publisher.encode("utf-8")[:0xFF]
+        for lang in range(16):
+            entry = lang * 0x300 + 0x200
+            nacp[entry:entry + 0x100] = raw + bytes(0x100 - len(raw))
     return bytes(nacp)
 
 
@@ -696,7 +701,7 @@ def build(args, log=print):
     program = NcaBuilder(keys, args.title_id, CONTENT_PROGRAM, [exefs], sign_key=sign_key)
 
     control_romfs = Romfs()
-    nacp = patch_nacp(nro.assets["nacp"], name, None, args.title_id)
+    nacp = patch_nacp(nro.assets["nacp"], name, args.display_version, args.title_id, args.publisher)
     control_romfs.add("control.nacp", RomfsSource(len(nacp), data=nacp))
     control_romfs.add("icon_AmericanEnglish.dat", RomfsSource(len(icon), data=icon))
     control = NcaBuilder(keys, args.title_id, CONTENT_CONTROL, [romfs_section(control_romfs)]).to_bytes()
@@ -719,6 +724,8 @@ def main(argv=None):
     parser.add_argument("--loader", default=str(ROOT / "out" / "forwarder" / "nx-hbloader" / "hbl.nso"))
     parser.add_argument("--icon")
     parser.add_argument("--name")
+    parser.add_argument("--publisher")
+    parser.add_argument("--display-version")
     parser.add_argument("--title-id", type=lambda text: int(text, 16), default=TITLE_ID)
     args = parser.parse_args(argv)
     if args.title_id & 0xFFF or not 0x0100000000000000 <= args.title_id <= 0x0FFFFFFFFFFFF000:

@@ -1,3 +1,28 @@
+# GTAVSWITCH360: GTA V on the Nintendo Switch, with frame generation
+
+**GTAVSWITCH360** is a downstream of [LoLrD's gtav-nx](https://github.com/LoLrD/gtav-nx) (its README follows below)
+that adds:
+
+- **LSFG frame generation** (30 real → 60 shown), ported from lemasterxar5's
+  [blacklight_reswitch](https://github.com/lemasterxar5/blacklight_reswitch) (lsfg-deko3d by PalindromicBreadLoaf),
+  with shaders made on your own computer from **your own** Lossless Scaling `Lossless.dll` (3.2.2 or later).
+- **A real/shown FPS counter** in the top-left corner.
+- **Steadier handheld settings**: dynamic resolution 432-648 lines against a fixed 26 ms GPU budget that leaves frame
+  generation its share, and stronger FSR 1 sharpening.
+- **A converter app for macOS** ([docs/converter.md](docs/converter.md)): choose your Xbox 360 disc images and Title
+  Update 27, your `Lossless.dll` and your console's `prod.keys`, and it builds everything into an SD-card folder: the
+  NRO, its shader cache, the frame generation shaders and a HOME menu icon.
+
+Planned: **SwitchWarp**, a native camera reprojection in the spirit of NVIDIA Reflex 2's Frame Warp, based on xPoiler's
+[Reshade-Asynchronous-Reprojection](https://github.com/xPoiler/Reshade-Asynchronous-Reprojection). See
+[PROGRESS.md](PROGRESS.md) for what has been measured on a Switch Lite so far.
+
+The same rules as upstream apply, without exception: **no game files, no generated game code, no NRO, no shader cache,
+no Lossless Scaling files and no console keys are in this repository or its releases.** You build everything from your
+own copies, on your own computer.
+
+---
+
 # gtav-nx: GTA V on the Nintendo Switch (homebrew)
 
 Grand Theft Auto V (Xbox 360, Title Update 27) statically recompiled to ARM64 with

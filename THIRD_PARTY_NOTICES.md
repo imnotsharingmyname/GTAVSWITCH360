@@ -57,6 +57,9 @@ this repository (`app/`, `tools/`, `docs/`) is GPL-3.0 (`LICENSE`).
   [blacklight_reswitch](https://github.com/lemasterxar5/blacklight_reswitch) (GPL-3.0) at 1ffb5a82. LSFG's shaders are
   not included: they are made by the player from their own copy of Lossless Scaling's `Lossless.dll` and live only on
   their SD card. Lossless Scaling is THS's; this project is not affiliated with it.
+- **The converter's LSFG preparer** (`tools/converter/lsfg`): `lsfg_prepare.mjs` and `lsfgprep-bundle.js` from
+  blacklight_reswitch at 1ffb5a82 (GPL-3.0, `LICENSE-GPL-3.0` there): lsfg-deko3d (GPL-3.0-or-later), SPIRV-Cross
+  (Apache 2.0) and uam (zlib / MIT) built to WebAssembly; their sources are in blacklight_reswitch and upstream.
 
 ## Libraries
 

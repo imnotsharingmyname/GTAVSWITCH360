@@ -14,7 +14,8 @@ log_file = "sdmc:/switch/gtav-nx/logs/gtav.log"
 log_max_files = 3
 switch_software_keyboard = true
 banjo_show_profiler = false
-banjo_show_fps = false
+# GTAVSWITCH360 (2026-12-16): the counter in the top-left corner (real FPS and shown FPS with LSFG).
+banjo_show_fps = true
 banjo_stall_watch_seconds = 0
 switch_profile_stacks = false
 banjo_cpu_profiler = false
@@ -171,7 +172,7 @@ banjo_renut_display_height_docked = 1080
 banjo_renut_upscale_filter = 2
 gtav_lod_scale = 0.75
 gtav_shadow_cascade_scale = 0.75
-banjo_renut_upscale_sharpness = 0.5
+banjo_renut_upscale_sharpness = 0.25
 banjo_renut_host_mips = false
 renut_edram_stencil = false
 sasrt_gpu_skip_cull_both = false
@@ -191,13 +192,24 @@ banjo_renut_diag_resolve_trace = false
 banjo_renut_diag_gpu_shaders = false
 target_refreshRate = -1
 banjo_renut_dynamic_resolution = false
-banjo_renut_dynamic_handheld_low = 540
-banjo_renut_dynamic_handheld_high = 720
+# GTAVSWITCH360 (2026-12-16): handheld dynamic resolution on, 432-648 lines, against a fixed 26 ms GPU budget that
+# leaves LSFG its share (the Switch Lite runs of 2026-12-15/16: the CPU-aware budget raised to 31-38 ms sent the 3D image
+# back up into GPU-bound drops), and up only after 6 s with 2.5 ms to spare.
+banjo_renut_dynamic_resolution_handheld = true
+sasrt_dynamic_cpu_aware = false
+sasrt_dynamic_up_room_ms = 2.5
+banjo_renut_dynamic_handheld_low = 432
+banjo_renut_dynamic_handheld_high = 648
 banjo_renut_dynamic_docked_low = 720
 banjo_renut_dynamic_docked_high = 1080
-banjo_renut_dynamic_steps = 4
-banjo_renut_dynamic_gpu_ms = 34.5
-banjo_renut_dynamic_up_s = 1.0
+banjo_renut_dynamic_steps = 7
+banjo_renut_dynamic_gpu_ms = 26
+banjo_renut_dynamic_up_s = 6.0
+# GTAVSWITCH360 (2026-12-15): LSFG frame generation, 30 real -> 60 shown, Performance network. It runs only when
+# the converter put the shaders made from the player's own Lossless.dll in sdmc:/switch/gtav-nx/lsfg/Cache; without
+# them the game shows its real frames only.
+gtav_lsfg_mode = 1
+gtav_lsfg_performance = true
 banjo_system_core = 2
 banjo_system_core_compiles = false
 banjo_system_core_uam = false  # port 254: compiles on core 2 (the user, 2026-11-22)

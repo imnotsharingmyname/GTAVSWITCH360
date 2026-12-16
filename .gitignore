@@ -51,3 +51,8 @@ pgo-inplace/*
 
 tools/mac/console.env
 !shaders/gtav/*.bin
+# GTAVSWITCH360 (2026-12-16): local knowledge graphs and this machine's own notes
+graphify-out/
+app/src/graphify-out/
+docs/build-environment-diagnosis.md
+tools/mac/baseline_codegen_local.sh
