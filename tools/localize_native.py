@@ -2178,10 +2178,20 @@ def write_list(entries, out_dir, bulk=()):
         inc.append(f'BANJO_HOT_HOOK({root}, {rid}, {key_of(root, opts)}, {default_of(opts)}, '
                    f'{slot}, "{desc}")')
     # The bulk list over the shards: the largest headers first, each to the shard with the fewest bytes so far.
+    # A copy stays in the shard its profile was recorded in (app/config/hot_shards.txt): GCC names a private function's
+    # counts by its object's name too, so a copy that moved with the headers' sizes lost its profile silently.
+    pins = {}
+    try:
+        for line in open(os.path.join(APP, 'config', 'hot_shards.txt'), encoding='utf-8'):
+            if line.strip() and not line.startswith('#'):
+                rid, k = line.split()
+                pins[rid] = int(k)
+    except OSError:
+        pass
     shards = [[0, []] for _ in range(SHARDS)]
     for root, opts, what in sorted(bulk, key=lambda e: -os.path.getsize(os.path.join(out_dir, f'n_{identifier(e[0])}.h'))):
         rid = identifier(root)
-        shard = min(shards, key=lambda s: s[0])
+        shard = shards[pins[rid]] if pins.get(rid, SHARDS) < SHARDS else min(shards, key=lambda s: s[0])
         shard[0] += os.path.getsize(os.path.join(out_dir, f'n_{rid}.h'))
         desc = ('Bulk localized copy of %s: %s' % (root, what)).replace('\\', '/').replace('"', "'")
         shard[1] += [f'#include "n_{rid}.h"',

@@ -12,6 +12,7 @@
 // than 30 doubled, which "feels like 30 or less"). A generated frame needs the next real one first, so it adds delay, and
 // under 30 real a pair does not fit a whole number of 60 Hz refreshes (17.5 and 27 ms measured). Where the processor
 // holds the game under 33 fps the resolution gets the usual GPU budget back. gtav_auto_frame_gen: 30 doubled there.
+// The menu calls it Performance. "Balanced" holds gtav_balanced_fps (40), "Battery" 30 with the detail easing down.
 // The console's session of 2026-12-23 had 13-20 ms of main thread work a frame in its lighter windows, held to 33.3 by
 // the limiter, and a median of 38.5 ms in the busy ones.
 
@@ -32,7 +33,9 @@
 #include <vector>
 
 #if REX_PLATFORM_SWITCH
+extern "C" {  // the header alone has no C linkage (switch.h adds it)
 #include <switch/services/psm.h>
+}
 #endif
 
 REXCVAR_DEFINE_BOOL(gtav_vehicle_safe_cap, true, "GTAV",
@@ -47,9 +50,14 @@ REXCVAR_DEFINE_INT32(gtav_high_fps_gpu_us, 17000, "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_auto_frame_gen, false, "GTAV",
                     "frame_cap Auto: hold 30 fps with frame generation where the game cannot stay above 33 real fps "
                     "(false: real frames only, as many as it makes)");
-REXCVAR_DEFINE_BOOL(gtav_auto_detail, true, "GTAV",
+REXCVAR_DEFINE_BOOL(gtav_auto_detail, false, "GTAV",
                     "Draw distance, sun shadow reach and traffic go down in steps while a scene is too heavy (under 30 "
-                    "fps at a cap of 30, under 38 above it) and come back after it; the settings are the most it uses");
+                    "fps at a cap of 30, under 38 above it) and come back after it; the settings are the most it uses. "
+                    "The Battery mode does so whatever this says");
+REXCVAR_DEFINE_INT32(gtav_balanced_fps, 40, "GTAV", "The Balanced mode's frame rate").range(31, 55);
+REXCVAR_DEFINE_BOOL(gtav_lsfg_needs_30, true, "GTAV",
+                    "Frame generation rests while the game cannot make 30 real fps: a pair then does not fit the 60 Hz "
+                    "screen's refreshes (17 and 27 ms measured) and its GPU time slows the real frames further");
 REXCVAR_DEFINE_INT32(gtav_auto_bench_s, 0, "GTAV",
                      "Compare up to 55 real fps with the player's detail and with the lightest, and 30 fps with the "
                      "lightest, this many seconds each, twice, from gtav_auto_bench_start_s on; the results go to the log ([bench]). 0: off")
@@ -161,10 +169,10 @@ bool Bench(Clock::time_point now, double frame_ms, double wait_ms) {
 
 // gtav_auto_detail. What the Switch's own large ports do for good (shorter draw distance and shadows, fewer people) only
 // where a scene needs it: the console's session of 2026-12-23 made 36.8 fps under 1800 draws and 25.4 over 2600.
-void Detail(Clock::time_point now, int cap, double frame_ms, double wait_ms) {
+void Detail(bool on, Clock::time_point now, int cap, double frame_ms, double wait_ms) {
   static double frame = 25, work = 25;
   static Clock::time_point stepped = now, heavy = now, light = now;
-  if (!REXCVAR_GET(gtav_auto_detail)) {
+  if (!on) {
     gtav::g_detail.store(1.0f, std::memory_order_relaxed);
     return;
   }
@@ -184,6 +192,54 @@ void Detail(Clock::time_point now, int cap, double frame_ms, double wait_ms) {
   if (detail == was) return;
   stepped = now;
   gtav::g_detail.store(detail, std::memory_order_relaxed);
+}
+
+// Whether frame generation may run at a cap of 30: off after 1.5 s under 29 real fps, on again after 4 s with room for
+// its own GPU time (measured by the frame's work without it).
+bool PairsFit(Clock::time_point now, double frame_ms, double wait_ms) {
+  static const bool on = REXCVAR_GET(gtav_lsfg_needs_30);
+  if (!on) return true;
+  static bool fits = true;
+  static double frame = 33.3, work = 25;
+  static Clock::time_point holds = now;
+  static double pause = 4;  // doubled when it did not last
+  static Clock::time_point changed = now;
+  if (frame_ms >= 250) return fits;  // a load
+  frame += (frame_ms - frame) * 0.06;
+  work += (frame_ms - wait_ms - work) * 0.06;
+  const auto since = [&](Clock::time_point t) { return std::chrono::duration<double>(now - t).count(); };
+  if (!(fits ? frame > 34.5 : work < 27.0 && frame < 33.8)) holds = now;
+  if (since(holds) > (fits ? 1.5 : pause)) {
+    if (fits) pause = since(changed) < 20.0 ? std::min(pause * 2, 64.0) : 4.0;
+    fits = !fits;
+    changed = holds = now;
+    static uint32_t lines = 0;
+    if (++lines <= 200)
+      REXLOG_INFO("[frame generation] {} (a frame {:.1f} ms, its work {:.1f} ms)", fits ? "on" : "rests", frame, work);
+  }
+  return fits;
+}
+
+// One line a minute of frames, without loads (tools/session_report.py leaves out the menus and idle time).
+void Played(double frame_ms, double wait_ms, int cap) {
+  static std::vector<float> ms;
+  static double waited = 0, sum = 0;
+  if (frame_ms >= 250) return;
+  ms.push_back(float(frame_ms));
+  sum += frame_ms, waited += wait_ms;
+  if (sum < 60000) return;
+  std::vector<float> s = ms;
+  std::sort(s.begin(), s.end());
+  const size_t n = s.size(), low = std::max<size_t>(1, n / 100);
+  double slow = 0;
+  for (size_t i = n - low; i < n; ++i) slow += s[i];
+  REXLOG_INFO("[minute] cap {}: {:.1f} real fps, 1 % low {:.1f}, median {:.1f} ms, {:.1f} ms a frame in the limiter; "
+              "frame generation {}, detail {:.1f}, battery {:.3f} %",
+              cap, 1000.0 * double(n) / sum, 1000.0 * double(low) / slow, s[n / 2], waited / double(n),
+              gtav::g_lsfg_hold_off.load(std::memory_order_relaxed) ? "off" : "on",
+              gtav::g_detail.load(std::memory_order_relaxed), Battery());
+  ms.clear();
+  sum = waited = 0;
 }
 
 // frame_cap "Auto". High: 55 and the short GPU budget. Low: the usual budget, and 55 still (or 30 doubled).
@@ -241,21 +297,23 @@ void BeforeGameLimiter(uint8_t* base) {
   g_game_wait_ms = 0;
   int cap = BlurFrameCapNow();
   if (!Bench(now, frame_ms, wait_ms)) {
+    const bool battery = cap == -4;
     if (cap == -3) {
       Auto(now, frame_ms, wait_ms);
+    } else if (battery) {  // 30 real frames, nothing generated, less drawn where a scene is heavy
+      Mode(30, false, false);
+    } else if (cap == -5) {
+      Mode(REXCVAR_GET(gtav_balanced_fps), false, false);
+      g_gpu_budget_us.store(900000 / REXCVAR_GET(gtav_balanced_fps), std::memory_order_relaxed);  // 22.5 ms at 40
     } else {
       const bool fast = cap <= 0 || cap > 30;
-      Mode(0, !fast, fast);
+      Mode(0, !fast && PairsFit(now, frame_ms, wait_ms), fast);
     }
     const int cap_now = g_cap_now.load(std::memory_order_relaxed);
-    Detail(now, cap_now ? cap_now : cap, frame_ms, wait_ms);
-  }
-  static Clock::time_point next_line = now;
-  if (now >= next_line) {
-    next_line = now + std::chrono::seconds(60);
-    REXLOG_INFO("[power] battery {:.3f} %, detail {:.1f}", Battery(), g_detail.load(std::memory_order_relaxed));
+    Detail(battery || REXCVAR_GET(gtav_auto_detail), now, cap_now ? cap_now : cap, frame_ms, wait_ms);
   }
   if (const int override_cap = g_cap_now.load(std::memory_order_relaxed)) cap = override_cap;
+  Played(frame_ms, wait_ms, SafeCap(cap));
   const uint32_t want = cap > 0 && cap <= 30 ? 2 : 0;
   if (Load32(base, kFrameIntervalVblanks) != want) Store32(base, kFrameIntervalVblanks, want);
 }

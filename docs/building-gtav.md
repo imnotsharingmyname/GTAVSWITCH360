@@ -119,6 +119,12 @@ BUILD_DIR=$PWD/app/out/switch-lto CONFIGURE_ARGS="$(cat tools/mac/switch_release
 The result is `app/out/switch-lto/renut.nro` (copy it to the SD card as `gtav-nx.nro`) and
 `out/sd/switch/gtav-nx/deko3d_shaders.bin`. A later build after `git pull` runs the same lines and redoes only what changed. `tools/mac/build_forwarder.sh` makes the HOME menu icon.
 
+## 2b. The profile in another folder
+
+The profile in `pgo-inplace/` only reaches private functions in a checkout whose path has the recording one's CRC. Before
+configuring, run `python tools/pgo_paths.py links <folder> <devkitPro>` and build through the two links it makes, as the
+top of that file says. Without it the build works but the hottest code is compiled without its profile.
+
 ## 3. Install
 
 Copy to the SD card:

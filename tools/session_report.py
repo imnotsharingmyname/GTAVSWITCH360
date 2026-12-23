@@ -72,3 +72,19 @@ for l in lines:  # gtav_high_fps.cpp: the comparison inside the session, and Aut
 auto = [l for l in lines if '[auto fps]' in l]
 if auto:
     print(f'Auto changed the frame rate {len(auto)} times')
+
+# Comparable between sessions whatever was on the screen: by draws a frame, idle windows left out.
+work = []
+for l in lines:
+    m = re.search(r'\] 10\.\d s: (\d+) game frames \(([\d.]+) fps\), render thread busy ([\d.]+) ms a frame .*?GPU ([\d.]+) ms a frame.*?; (\d+) draws', l)
+    if m and int(m[1]) and float(m[3]) >= 5:
+        work.append((int(m[5]) / int(m[1]), float(m[2]), float(m[3]), float(m[4])))
+for low, high in ((0, 1800), (1800, 2600), (2600, 1 << 30)):
+    w = [x for x in work if low <= x[0] < high]
+    if w:
+        k = len(w)
+        print(f'{low}-{high if high < 1 << 30 else "..."} draws a frame, {k} windows: {sum(x[1] for x in w) / k:.1f} fps, GPU {sum(x[3] for x in w) / k:.1f} ms, '
+              f'render thread {1000 * sum(x[2] for x in w) / sum(x[0] for x in w):.2f} ms per 1000 draws')
+for l in lines:
+    if '[minute]' in l or '[frame generation]' in l:
+        print(l[l.index('['):][-230:])

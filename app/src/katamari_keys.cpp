@@ -64,13 +64,17 @@ void renutSetPresentationInterval(uint32_t interval) {
 }
 namespace {
 // frame_cap's value as frames a second; -1 for "Game" (the game's interval, read at each frame), -3 for "Auto"
-// (GTAVSWITCH360, gtav/gtav_high_fps.cpp).
+// (GTAVSWITCH360, gtav/gtav_high_fps.cpp), its "Battery" -4 and "Balanced" -5.
 int FrameCapSetting() {
   const std::string &v = REXCVAR_GET(frame_cap);
   if (v == "Game" || v == "game")
     return -1;
   if (v == "Auto" || v == "auto")
     return -3;
+  if (v == "Battery")
+    return -4;
+  if (v == "Balanced")
+    return -5;
   return v.empty() || v == "Off" ? 0 : std::atoi(v.c_str());
 }
 }  // namespace
@@ -88,15 +92,15 @@ std::atomic<int> g_prototype_lsfg_hold_fps{0};
 #endif
 // pgr3-nx (2026-12-01): -2 is "Game" (the game's presentation interval).
 void BlurSetFrameCapLive(int fps) {
-  g_frame_cap_live.store(fps == -2 || fps == -3 ? fps : fps < 0 ? 0 : fps, std::memory_order_relaxed);
+  g_frame_cap_live.store(fps <= -2 && fps >= -5 ? fps : fps < 0 ? 0 : fps, std::memory_order_relaxed);
 }
 int BlurFrameCapNow() {
   const int live = g_frame_cap_live.load(std::memory_order_relaxed);
   if (live >= 0)
     return live;
-  const int setting = live == -2 ? -1 : live == -3 ? -3 : FrameCapSetting();
-  if (setting == -3)
-    return -3;
+  const int setting = live == -2 ? -1 : live <= -3 ? live : FrameCapSetting();
+  if (setting <= -3)
+    return setting;
   return setting < 0 ? g_game_interval_fps.load(std::memory_order_relaxed) : setting;
 }
 
@@ -107,8 +111,8 @@ void renutFrameLimit() {
   int fps = live >= 0 ? live
             : (live == -2 || configured < 0) ? g_game_interval_fps.load(std::memory_order_relaxed)  // "Game"
                                              : configured;
-  if (live == -3 || (live == -1 && configured == -3))
-    fps = 30;  // Auto, until its first frame
+  if (live <= -3 || (live == -1 && configured <= -3))
+    fps = 30;  // Auto, Battery and Balanced, until their first frame
   if (const int now_cap = gtav::g_cap_now.load(std::memory_order_relaxed))
     fps = now_cap;
   fps = gtav::SafeCap(fps);

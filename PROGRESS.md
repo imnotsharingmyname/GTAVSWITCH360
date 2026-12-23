@@ -5,6 +5,25 @@ title), handheld, launched from the HOME menu icon. Figures come from the game's
 10-second windows). Nothing below is an estimate.
 
 
+## 2026-12-23, evening: the console's profile finally used (EXPERIMENTAL, not run on a console)
+
+- GCC finds a private function's profile by a CRC of its source path, so a checkout outside `/Users/lolrd/work/gtav/port`
+  compiled all 2055 hot copies and most of the renderer (624 functions of `draw.cpp`, `FastDrawLocked` among them)
+  without theirs, silently. The build the player ran was such a one. Checked per file with `-Wmissing-profile`: `draw.cpp`
+  624 -> 4 missing, shard 0's copies 94 of 175 (after the paths) -> 0. How much faster it runs is NOT known yet. 541 of the copies have counts of zero in the
+  recording though the console's samples show some busy (28 % of all samples: `sub_831F2ED8` and other audio code first):
+  those compile as before. A new recording would cover them.
+- `tools/pgo_paths.py links` makes two links with the recorded paths' CRC to build through (`app/out/switch-pgo`; the
+  shell must stand in the link, not `ninja -C`), `shards` writes `app/config/hot_shards.txt`: only 599 of the copies were
+  in the shard they were recorded in, as the generator spreads them by file size.
+- Four renderer functions changed since the recording and stay without it (ResolveTargetsLockedImpl,
+  UploadVertexFetchData, NoteFetchResolveLocked, one log call); DrawStateLockedInner got its back (the camera probe is
+  out: it had shown that c0-c11 are world, world-view and world-view-projection).
+- Modes (`frame_cap`, the menu's Frame rate): "Auto" is Performance (55), "Balanced" 40, "Battery" 30 with the detail
+  easing down in heavy scenes. `gtav_auto_detail` is off otherwise.
+- Frame generation (30 fps only) rests while the game cannot make 30 real frames (`gtav_lsfg_needs_30`).
+- `[minute]` lines: real fps, 1 % low, limiter time, mode, battery.
+
 ## 2026-12-23: real frame rates above 30, frame generation, profile data (none of it has run on a console yet)
 
 - First words from the console (the user, same day; logs not read yet): over 40 real fps with the rate unlocked, and it

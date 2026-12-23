@@ -61,6 +61,9 @@ set(CMAKE_CXX_COMPILER_RANLIB "${CMAKE_RANLIB}" CACHE FILEPATH "" FORCE)
 # corruption skate3recomp-nx observed in this very large static PIE on
 # secondary threads.
 set(_SWITCH_ARCH_FLAGS "-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -ftls-model=local-exec -fPIE -D__SWITCH__ -DNX -D_GNU_SOURCE -DSPDLOG_NO_TZ_OFFSET")
+# GTAVSWITCH360 (2026-12-23): GCC finds a private function's profile by a hash of its source file's path, the toolchain's
+# headers included. These keep the paths as given, so a build through the links of tools/pgo_paths.py finds them.
+string(APPEND _SWITCH_ARCH_FLAGS " -no-canonical-prefixes -fno-canonical-system-headers")
 set(CMAKE_C_FLAGS_INIT "-ffunction-sections -fdata-sections ${_SWITCH_ARCH_FLAGS} -Wno-psabi")
 set(CMAKE_CXX_FLAGS_INIT "-ffunction-sections -fdata-sections ${_SWITCH_ARCH_FLAGS} -Wno-psabi")
 set(CMAKE_ASM_FLAGS_INIT "${_SWITCH_ARCH_FLAGS}")
