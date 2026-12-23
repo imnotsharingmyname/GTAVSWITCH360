@@ -64,7 +64,7 @@ void renutSetPresentationInterval(uint32_t interval) {
 }
 namespace {
 // frame_cap's value as frames a second; -1 for "Game" (the game's interval, read at each frame), -3 for "Auto"
-// (GTAVSWITCH360, gtav/gtav_high_fps.cpp), its "Battery" -4 and "Balanced" -5.
+// (GTAVSWITCH360, gtav/gtav_high_fps.cpp), its "Battery" -4, "Balanced" -5 and "MaxFps" -6.
 int FrameCapSetting() {
   const std::string &v = REXCVAR_GET(frame_cap);
   if (v == "Game" || v == "game")
@@ -75,6 +75,8 @@ int FrameCapSetting() {
     return -4;
   if (v == "Balanced")
     return -5;
+  if (v == "MaxFps")
+    return -6;
   return v.empty() || v == "Off" ? 0 : std::atoi(v.c_str());
 }
 }  // namespace
@@ -92,7 +94,7 @@ std::atomic<int> g_prototype_lsfg_hold_fps{0};
 #endif
 // pgr3-nx (2026-12-01): -2 is "Game" (the game's presentation interval).
 void BlurSetFrameCapLive(int fps) {
-  g_frame_cap_live.store(fps <= -2 && fps >= -5 ? fps : fps < 0 ? 0 : fps, std::memory_order_relaxed);
+  g_frame_cap_live.store(fps <= -2 && fps >= -6 ? fps : fps < 0 ? 0 : fps, std::memory_order_relaxed);
 }
 int BlurFrameCapNow() {
   const int live = g_frame_cap_live.load(std::memory_order_relaxed);

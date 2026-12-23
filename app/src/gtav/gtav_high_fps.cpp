@@ -13,6 +13,8 @@
 // under 30 real a pair does not fit a whole number of 60 Hz refreshes (17.5 and 27 ms measured). Where the processor
 // holds the game under 33 fps the resolution gets the usual GPU budget back. gtav_auto_frame_gen: 30 doubled there.
 // The menu calls it Performance. "Balanced" holds gtav_balanced_fps (40), "Battery" 30 with the detail easing down.
+// "MaxFps" is Auto with the detail easing down from 49 fps on: plugged in, the console of 2026-12-23 (GPU 1152 MHz) made
+// 36.6 fps with the GPU at 19 ms of 27 and the four cores 85-90 % busy, 47.7 under 1800 draws and 32.5 over 2600.
 // The console's session of 2026-12-23 had 13-20 ms of main thread work a frame in its lighter windows, held to 33.3 by
 // the limiter, and a median of 38.5 ms in the busy ones.
 
@@ -169,7 +171,7 @@ bool Bench(Clock::time_point now, double frame_ms, double wait_ms) {
 
 // gtav_auto_detail. What the Switch's own large ports do for good (shorter draw distance and shadows, fewer people) only
 // where a scene needs it: the console's session of 2026-12-23 made 36.8 fps under 1800 draws and 25.4 over 2600.
-void Detail(bool on, Clock::time_point now, int cap, double frame_ms, double wait_ms) {
+void Detail(bool on, Clock::time_point now, int cap, double frame_ms, double wait_ms, bool most = false) {
   static double frame = 25, work = 25;
   static Clock::time_point stepped = now, heavy = now, light = now;
   if (!on) {
@@ -180,8 +182,8 @@ void Detail(bool on, Clock::time_point now, int cap, double frame_ms, double wai
   frame += (frame_ms - frame) * 0.05;
   work += (frame_ms - wait_ms - work) * 0.05;
   const bool slow = cap > 0 && cap <= 30;
-  if (frame < (slow ? 34.5 : 26.3)) heavy = now;
-  if (work > (slow ? 26.0 : 21.0)) light = now;
+  if (frame < (slow ? 34.5 : most ? 20.5 : 26.3)) heavy = now;
+  if (work > (slow ? 26.0 : most ? 17.0 : 21.0)) light = now;
   const auto since = [&](Clock::time_point t) { return std::chrono::duration<double>(now - t).count(); };
   const float was = gtav::g_detail.load(std::memory_order_relaxed);
   float detail = was;
@@ -298,7 +300,8 @@ void BeforeGameLimiter(uint8_t* base) {
   int cap = BlurFrameCapNow();
   if (!Bench(now, frame_ms, wait_ms)) {
     const bool battery = cap == -4;
-    if (cap == -3) {
+    const bool most = cap == -6;
+    if (cap == -3 || most) {
       Auto(now, frame_ms, wait_ms);
     } else if (battery) {  // 30 real frames, nothing generated, less drawn where a scene is heavy
       Mode(30, false, false);
@@ -310,7 +313,7 @@ void BeforeGameLimiter(uint8_t* base) {
       Mode(0, !fast && PairsFit(now, frame_ms, wait_ms), fast);
     }
     const int cap_now = g_cap_now.load(std::memory_order_relaxed);
-    Detail(battery || REXCVAR_GET(gtav_auto_detail), now, cap_now ? cap_now : cap, frame_ms, wait_ms);
+    Detail(battery || most || REXCVAR_GET(gtav_auto_detail), now, cap_now ? cap_now : cap, frame_ms, wait_ms, most);
   }
   if (const int override_cap = g_cap_now.load(std::memory_order_relaxed)) cap = override_cap;
   Played(frame_ms, wait_ms, SafeCap(cap));

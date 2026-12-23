@@ -633,7 +633,7 @@ int FindChoice(const Setting& s, const std::string& raw) {
 std::string CurrentRaw(const Setting& s) {
   if (s.key == "frame_cap") {
     const int fps = BlurFrameCapNow();
-    return fps == -3 ? "Auto" : fps == -4 ? "Battery" : fps == -5 ? "Balanced" : fps <= 0 ? "Off" : std::to_string(fps);
+    return fps == -3 ? "Auto" : fps == -4 ? "Battery" : fps == -5 ? "Balanced" : fps == -6 ? "MaxFps" : fps <= 0 ? "Off" : std::to_string(fps);
   }
   return rex::cvar::GetFlagByName(s.key);
 }
@@ -926,7 +926,7 @@ void GameMenuDialog::Apply(Setting& s) {
     return;  // read at start: written for the next one
   const Choice& c = s.choices[size_t(s.value)];
   if (s.key == "frame_cap") {
-    BlurSetFrameCapLive(c.raw == "Off" ? 0 : c.raw == "Game" ? -2 : c.raw == "Auto" ? -3 : c.raw == "Battery" ? -4 : c.raw == "Balanced" ? -5 : std::atoi(c.raw.c_str()));  // pgr3-nx: -2 "Game"
+    BlurSetFrameCapLive(c.raw == "Off" ? 0 : c.raw == "Game" ? -2 : c.raw == "Auto" ? -3 : c.raw == "Battery" ? -4 : c.raw == "Balanced" ? -5 : c.raw == "MaxFps" ? -6 : std::atoi(c.raw.c_str()));  // pgr3-nx: -2 "Game"
     return;
   }
   if (s.key == "menu_font") {  // the atlas made again before the next frame, with this font

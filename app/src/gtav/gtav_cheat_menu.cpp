@@ -88,10 +88,11 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
   Setting mode;
   mode.key = "frame_cap";
   mode.label = ru ? "Режим" : "Performance mode";
-  mode.help = ru ? "Действует сразу и сохраняется. Экономия батареи снижает детализацию в тяжёлых сценах."
-                 : "Takes effect at once and is kept. Battery saver lowers detail in heavy scenes. 30 fps doubles the "
-                   "frames with frame generation.";
-  mode.choices = {{ru ? "Производительность (до 55)" : "Performance (up to 55)", "Auto", "\"Auto\""},
+  mode.help = ru ? "Действует сразу и сохраняется. Максимум FPS и экономия батареи снижают детализацию в тяжёлых сценах."
+                 : "Takes effect at once and is kept. Highest fps and Battery saver lower draw distance, shadows and "
+                   "traffic in heavy scenes. 30 fps doubles the frames with frame generation.";
+  mode.choices = {{ru ? "Максимум FPS (до 55)" : "Highest fps (up to 55)", "MaxFps", "\"MaxFps\""},
+                  {ru ? "Производительность (до 55)" : "Performance (up to 55)", "Auto", "\"Auto\""},
                   {ru ? "Баланс (40)" : "Balanced (40)", "Balanced", "\"Balanced\""},
                   {ru ? "Экономия батареи (30)" : "Battery saver (30)", "Battery", "\"Battery\""},
                   {ru ? "30 с генерацией кадров" : "30 fps + frame generation", "30", "\"30\""}};
