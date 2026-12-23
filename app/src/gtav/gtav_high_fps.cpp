@@ -20,6 +20,8 @@
 
 #include "gtav_high_fps.h"
 
+#include "gtav_clocks.h"
+
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -298,6 +300,7 @@ void BeforeGameLimiter(uint8_t* base) {
   const double wait_ms = std::max(g_wait_ms.exchange(0, std::memory_order_relaxed), g_game_wait_ms);
   g_game_wait_ms = 0;
   int cap = BlurFrameCapNow();
+  gtav::ClocksForMode(cap);
   if (!Bench(now, frame_ms, wait_ms)) {
     const bool battery = cap == -4;
     const bool most = cap == -6;

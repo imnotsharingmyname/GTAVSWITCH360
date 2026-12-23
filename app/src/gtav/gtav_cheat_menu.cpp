@@ -97,6 +97,17 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
                   {ru ? "Экономия батареи (30)" : "Battery saver (30)", "Battery", "\"Battery\""},
                   {ru ? "30 с генерацией кадров" : "30 fps + frame generation", "30", "\"30\""}};
   rows.push_back(std::move(mode));
+  if (rex::cvar::GetFlagInfo("gtav_mode_clocks")) {  // gtav_clocks.cpp
+    Setting clocks;
+    clocks.key = "gtav_mode_clocks";
+    clocks.label = ru ? "Частоты" : "Clock speeds";
+    clocks.help = ru ? "По режиму: Horizon OC получает частоты режима только для этой игры, не выше ваших. Свои: ваш профиль."
+                     : "Set by the mode: each mode gives Horizon OC its own clocks, for this game only. Battery saver runs "
+                       "coolest, Highest fps hottest. My own: your Horizon OC profile, as before.";
+    clocks.choices = {{ru ? "По режиму" : "Set by the mode", "true", "true"},
+                      {ru ? "Свои (Horizon OC)" : "My own (Horizon OC)", "false", "false"}};
+    rows.push_back(std::move(clocks));
+  }
   rows.push_back(Row(ru, {"Teleport", "Телепорт"}, "gtav_cheat_teleport",
                      {"To the marker: set a waypoint on the pause map first; in a vehicle, the vehicle goes too; by the "
                       "rules of the game's codes",
