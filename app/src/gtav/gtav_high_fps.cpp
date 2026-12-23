@@ -8,7 +8,10 @@
 // - At 60 Hz pacing the vehicles accelerate about 50 % too fast; 29-55 and 65-120 fps drive like 30 (the old port's
 //   drive tests). SafeCap keeps every cap out of 56-64: "60" and "Off" run at 55.
 //
-// frame_cap "Auto": up to 55 real frames while the game can make clearly more than 30; else 30 with frame generation.
+// frame_cap "Auto": up to 55 real frames, never generated ones (the user on the console, 2026-12-23: 40 real feels better
+// than 30 doubled, which "feels like 30 or less"). A generated frame needs the next real one first, so it adds delay, and
+// under 30 real a pair does not fit a whole number of 60 Hz refreshes (17.5 and 27 ms measured). Where the processor
+// holds the game under 33 fps the resolution gets the usual GPU budget back. gtav_auto_frame_gen: 30 doubled there.
 // The console's session of 2026-12-23 had 13-20 ms of main thread work a frame in its lighter windows, held to 33.3 by
 // the limiter, and a median of 38.5 ms in the busy ones.
 
@@ -36,6 +39,9 @@ REXCVAR_DEFINE_BOOL(gtav_script_timer_carry, true, "GTAV",
 REXCVAR_DEFINE_INT32(gtav_high_fps_gpu_us, 17000, "GTAV",
                      "Dynamic resolution's GPU budget in microseconds while the cap is above 30 (0: the usual one)")
     .range(0, 40000);
+REXCVAR_DEFINE_BOOL(gtav_auto_frame_gen, false, "GTAV",
+                    "frame_cap Auto: hold 30 fps with frame generation where the game cannot stay above 33 real fps "
+                    "(false: real frames only, as many as it makes)");
 REXCVAR_DEFINE_INT32(gtav_auto_bench_s, 0, "GTAV",
                      "Compare 30 fps with frame generation, 30 without it and up to 55 real, this many seconds each, "
                      "twice, from gtav_auto_bench_start_s on; the results go to the log ([bench]). 0: off")
@@ -69,10 +75,11 @@ void Store32(uint8_t* base, uint32_t a, uint32_t v) {
   p[0] = uint8_t(v >> 24), p[1] = uint8_t(v >> 16), p[2] = uint8_t(v >> 8), p[3] = uint8_t(v);
 }
 
-void Mode(int cap, bool lsfg) {
+// cap 0: the player's. fast: the GPU budget for rates above 30.
+void Mode(int cap, bool lsfg, bool fast) {
   gtav::g_cap_now.store(cap, std::memory_order_relaxed);
   gtav::g_lsfg_hold_off.store(!lsfg, std::memory_order_relaxed);
-  gtav::g_gpu_budget_us.store(cap > 30 ? REXCVAR_GET(gtav_high_fps_gpu_us) : 0, std::memory_order_relaxed);
+  gtav::g_gpu_budget_us.store(fast ? REXCVAR_GET(gtav_high_fps_gpu_us) : 0, std::memory_order_relaxed);
 }
 
 struct Phase {
@@ -118,12 +125,11 @@ bool Bench(Clock::time_point now, double frame_ms, double wait_ms) {
     waited = 0;
     if (index >= kPhaseCount * kRounds) {
       REXLOG_INFO("[bench] finished");
-      Mode(0, true);
-      return false;
+      return false;  // the caller sets the mode
     }
     const Phase& p = kPhases[index % kPhaseCount];
     REXLOG_INFO("[bench] {} (round {}) starts", p.name, index / kPhaseCount + 1);
-    Mode(p.cap, p.lsfg);
+    Mode(p.cap, p.lsfg, p.cap > 30);
   } else if (at - double(want) * seconds > 3.0) {  // the first seconds settle the resolution
     ms.push_back(float(frame_ms));
     waited += wait_ms;
@@ -131,8 +137,9 @@ bool Bench(Clock::time_point now, double frame_ms, double wait_ms) {
   return true;
 }
 
-// frame_cap "Auto". High: 55 without frame generation; low: 30 with it.
+// frame_cap "Auto". High: 55 and the short GPU budget. Low: the usual budget, and 55 still (or 30 doubled).
 void Auto(Clock::time_point now, double frame_ms, double wait_ms) {
+  static const bool frame_gen = REXCVAR_GET(gtav_auto_frame_gen);
   static bool high = false;
   static double frame = 33.3, work = 33.3;
   static Clock::time_point changed = now, holds = now;
@@ -141,8 +148,9 @@ void Auto(Clock::time_point now, double frame_ms, double wait_ms) {
     frame += (frame_ms - frame) * 0.04;
     work += (frame_ms - wait_ms - work) * 0.04;
   }
-  // Up when a frame's work would give 42 fps or more, down below 33 real fps; each held for a while first.
-  const bool wants_change = high ? frame > 30.3 : work < 23.8;
+  // Down below 33 real fps. Up when a frame's work would give 42 fps or more; without frame generation from 36 on, as
+  // the low state's own GPU budget (26 ms) must not hold it there. Each held for a while first.
+  const bool wants_change = high ? frame > 30.3 : work < (frame_gen ? 23.8 : 27.5);
   if (!wants_change) holds = now;
   const double held = std::chrono::duration<double>(now - holds).count();
   const double since = std::chrono::duration<double>(now - changed).count();
@@ -154,9 +162,12 @@ void Auto(Clock::time_point now, double frame_ms, double wait_ms) {
     static uint32_t changes = 0;
     if (++changes <= 200)
       REXLOG_INFO("[auto fps] {} (a frame {:.1f} ms, its work {:.1f} ms)",
-                  high ? "up to 55 real fps, frame generation off" : "30 fps with frame generation", frame, work);
+                  high        ? "up to 55 real fps, the short GPU budget"
+                  : frame_gen ? "30 fps with frame generation"
+                              : "up to 55 real fps, the usual GPU budget",
+                  frame, work);
   }
-  Mode(high ? kHigh : 30, !high);
+  Mode(high || !frame_gen ? kHigh : 30, frame_gen && !high, high);
 }
 
 }  // namespace
@@ -184,8 +195,8 @@ void BeforeGameLimiter(uint8_t* base) {
     if (cap == -3) {
       Auto(now, frame_ms, wait_ms);
     } else {
-      Mode(0, cap > 0 && cap <= 30);
-      if (cap <= 0 || cap > 30) g_gpu_budget_us.store(REXCVAR_GET(gtav_high_fps_gpu_us), std::memory_order_relaxed);
+      const bool fast = cap <= 0 || cap > 30;
+      Mode(0, !fast, fast);
     }
   }
   if (const int override_cap = g_cap_now.load(std::memory_order_relaxed)) cap = override_cap;

@@ -7,8 +7,11 @@ title), handheld, launched from the HOME menu icon. Figures come from the game's
 
 ## 2026-12-23: real frame rates above 30, frame generation, profile data (none of it has run on a console yet)
 
+- First words from the console (the user, same day; logs not read yet): over 40 real fps with the rate unlocked, and it
+  feels better than 30 doubled, which "feels like 30 or less". So "Auto" no longer uses frame generation
+  (`gtav_auto_frame_gen = true` brings it back); this change has not run on a console yet.
 - `frame_cap`: numbers above 30 now work (the game's own limiter held every setting to 30). "Auto" (new): up to 55 real
-  fps without frame generation where the game can, else 30 with it. 56-64 and "Off" run at 55: at 60 the vehicles
+  fps, and the usual GPU budget for the resolution where the processor holds it under 33. 56-64 and "Off" run at 55: at 60 the vehicles
   accelerate about 50 % too fast (`gtav_vehicle_safe_cap`). `app/src/gtav/gtav_high_fps.cpp`.
 - Script timers keep the fraction of a millisecond (`gtav_script_timer_carry`), as in the old port. The hook needs its
   caller to go through `sub_835243F0`: run `tools/post_codegen.py`; `tools/hook_bypass_check.py` must say 0 bypassed.
