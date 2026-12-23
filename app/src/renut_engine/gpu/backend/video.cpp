@@ -264,7 +264,7 @@ bool BuildUtilityLayout(VideoState &s) {
   layout.addDescriptorSet(samplers);  // set 1 -> s0, space1
   // banjo-nx (2026-10-18): the bindless table again, read as uint (the depth resolve's stencil views).
   layout.addDescriptorSet(textures);  // set 2 -> t0, space2
-  layout.addPushConstant(0, 2, sizeof(UtilityPush),
+  layout.addPushConstant(0, 2, kUtilityPushBytes,
                          plume::RenderShaderStageFlag::VERTEX |
                              plume::RenderShaderStageFlag::PIXEL);  // b0, space2
   layout.end();

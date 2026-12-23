@@ -4,6 +4,6 @@ namespace gtav::settings {
 
 void Load();
 void Save();
-void ApplyOutputHeight();  // gtav_output_height, at once
+void ApplyPicture();  // gtav_picture, at once
 
 }  // namespace gtav::settings

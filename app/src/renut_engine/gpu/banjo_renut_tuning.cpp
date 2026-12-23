@@ -3209,6 +3209,13 @@ void BeforeDeviceDestroyed() {
 Latched g_latched;
 std::atomic<bool> g_latched_ready{false};
 
+void SyncDiagGpuShaders(bool on) {
+  if (g_latched.diag_gpu_shaders == on)
+    return;
+  g_latched.diag_gpu_shaders = on;
+  g_draw_switches.v[kDsDiagGpuShaders] = 0;  // its table answer asked again
+}
+
 void LatchTuning() {
   static std::once_flag once;
   std::call_once(once, [] {

@@ -26,6 +26,7 @@
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/backend/gpu_profile.h"
 #include "renut_engine/gpu/render/draw.h"
+#include "renut_engine/gpu/render/temporal.h"
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/log.h"
 #if defined(PLUME_DEKO3D)
@@ -918,12 +919,47 @@ struct LsfgTarget {
   std::unique_ptr<plume::RenderFramebuffer> framebuffer;
   uint32_t width = 0, height = 0;
   plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
+  // GTAVSWITCH360 (2026-12-24, gtav_frame_motion): read by the pass that draws the frame between two of them.
+  std::unique_ptr<plume::RenderTextureView> view;
+  uint32_t slot = kInvalidDescriptor;
 };
 LsfgTarget g_lsfg_target;
+LsfgTarget g_lsfg_other, g_lsfg_generated;  // gtav_frame_motion: the last frame's, and the one between
+std::chrono::steady_clock::time_point g_lsfg_last_time{};
+bool g_lsfg_last_valid = false;
+
+bool MakeLsfgTargetLocked(VideoState &s, LsfgTarget &t, uint32_t width, uint32_t height, plume::RenderFormat format) {
+  if (t.framebuffer && t.width == width && t.height == height && t.format == format)
+    return true;
+  if (t.slot != kInvalidDescriptor)
+    Video::FreeTextureSlotLocked(t.slot);
+  Video::RetireLocked(std::move(t.framebuffer));
+  Video::RetireLocked(std::move(t.view));
+  Video::RetireLocked(std::move(t.texture));
+  t = {};
+  plume::RenderTextureDesc desc = plume::RenderTextureDesc::Texture2D(width, height, 1, format);
+  desc.flags |= plume::RenderTextureFlag::RENDER_TARGET | plume::RenderTextureFlag::NO_COMPRESSION;
+  t.texture = s.device->createTexture(desc);
+  if (!t.texture)
+    return false;
+  const plume::RenderTexture *attachment = t.texture.get();
+  t.framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(&attachment, 1));
+  t.view = t.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(format));
+  if (t.view)
+    t.slot = Video::AllocateTextureSlotLocked();
+  if (t.slot != kInvalidDescriptor)
+    Video::SetTextureSlotLocked(t.slot, t.texture.get(), t.view.get());
+  t.width = width;
+  t.height = height;
+  t.format = format;
+  return t.framebuffer != nullptr;
+}
 struct StageLsfgArgs {
   plume::Deko3DSwapChain *swap_chain;
   const DkImage *image;
   plume::RenderCommandFence *fence;
+  const DkImage *generated;
+  bool own;
 };
 void StageLsfgCall(const void *a);
 
@@ -934,18 +970,19 @@ void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
   // The swap images' own format (RGBA8 with ssasr_present_compute, else BGRA8): lsfg_present copies this image into
   // images of that format.
   const plume::RenderFormat format = static_cast<const plume::Deko3DTexture *>(s.swap_chain->getTexture(0))->desc.format;
+  // GTAVSWITCH360 (2026-12-24, gtav_frame_motion): two of them in turns, so the last frame's is still there.
+  const bool own = temporal::FrameMotionOn();
+  const auto now = std::chrono::steady_clock::now();
+  bool last_valid = own && g_lsfg_last_valid && now - g_lsfg_last_time < std::chrono::milliseconds(250);
+  g_lsfg_last_time = now;
+  if (own)
+    std::swap(g_lsfg_target, g_lsfg_other);
   LsfgTarget &t = g_lsfg_target;
-  if (!t.texture || t.width != out_w || t.height != out_h || t.format != format) {
-    t.framebuffer.reset();
-    t.texture.reset();
-    plume::RenderTextureDesc desc = plume::RenderTextureDesc::Texture2D(out_w, out_h, 1, format);
-    desc.flags |= plume::RenderTextureFlag::RENDER_TARGET | plume::RenderTextureFlag::NO_COMPRESSION;
-    t.texture = s.device->createTexture(desc);
-    const plume::RenderTexture *attachment = t.texture.get();
-    t.framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(&attachment, 1));
-    t.width = out_w;
-    t.height = out_h;
-    t.format = format;
+  last_valid = last_valid && g_lsfg_other.width == out_w && g_lsfg_other.height == out_h &&
+               g_lsfg_other.format == format && g_lsfg_other.slot != kInvalidDescriptor;
+  if (!MakeLsfgTargetLocked(s, t, out_w, out_h, format)) {
+    g_lsfg_last_valid = false;
+    return;
   }
   if (!Video::EnsureCommandListLocked())
     return;
@@ -969,20 +1006,36 @@ void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
     s.overlay_hook(cmd, t.framebuffer.get(), out_w, out_h);
   overlay::DrawLocked(cmd, out_w, out_h);
   cmd->setFramebuffer(nullptr);
+  bool generated = false;
+  if (last_valid && MakeLsfgTargetLocked(s, g_lsfg_generated, out_w, out_h, format)) {
+    const plume::RenderTextureBarrier before[3] = {
+        plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::SHADER_READ),
+        plume::RenderTextureBarrier(g_lsfg_other.texture.get(), plume::RenderTextureLayout::SHADER_READ),
+        plume::RenderTextureBarrier(g_lsfg_generated.texture.get(), plume::RenderTextureLayout::COLOR_WRITE)};
+    cmd->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, before, 3);
+    generated = temporal::GenerateLocked(t.slot, g_lsfg_other.slot, g_lsfg_generated.framebuffer.get(), out_w, out_h,
+                                         format);
+    cmd->setFramebuffer(nullptr);
+    cmd->barriers(plume::RenderBarrierStage::COPY,
+                  plume::RenderTextureBarrier(g_lsfg_generated.texture.get(), plume::RenderTextureLayout::COPY_SOURCE));
+  }
+  g_lsfg_last_valid = own;
   cmd->barriers(plume::RenderBarrierStage::COPY,
                 plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::COPY_SOURCE));
   detail::SubmitAndAdvance(s, nullptr, nullptr);
   const uint32_t submitted = (s.frame + kFramesInFlight - 1) % kFramesInFlight;
   auto *swap = static_cast<plume::Deko3DSwapChain *>(s.swap_chain.get());
   const DkImage *dk_image = &static_cast<plume::Deko3DTexture *>(t.texture.get())->image;
+  const DkImage *generated_image =
+      generated ? &static_cast<plume::Deko3DTexture *>(g_lsfg_generated.texture.get())->image : nullptr;
   if (detail::SubmitWasStaged(submitted)) {
-    StageLsfgArgs args{swap, dk_image, s.fences[submitted].get()};
+    StageLsfgArgs args{swap, dk_image, s.fences[submitted].get(), generated_image, own};
     g_last_present_call = banjo::renut_gpu::record::StageCall(&StageLsfgCall, &args, sizeof(args));
     banjo::renut_gpu::record::Hand();
     g_present_staged = true;
     return;
   }
-  lsfg_present::SubmitFrame(swap, *dk_image);
+  lsfg_present::SubmitFrame(swap, *dk_image, generated_image, own);
 }
 #endif
 
@@ -1012,7 +1065,9 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
   // Off: the present thread drained first, then the usual present.
   {
     const bool has_image = image && image->texture && image->descriptor != kInvalidDescriptor;
-    if (has_image && lsfg_present::Planned(false, s.swap_chain->getTextureCount())) {
+    const bool planned = has_image && lsfg_present::Planned(false, s.swap_chain->getTextureCount());
+    temporal::WantMotionLocked(planned && temporal::FrameMotionOn());  // GTAVSWITCH360: for the frames after this
+    if (planned) {
       PresentGeneratedLocked(s, *image);
       return;
     }
@@ -1261,7 +1316,7 @@ void NotePresentFence(plume::RenderCommandFence *fence) {
 void StageLsfgCall(const void *a) {
   StageLsfgArgs args;
   std::memcpy(&args, a, sizeof(args));
-  lsfg_present::SubmitFrame(args.swap_chain, *args.image);
+  lsfg_present::SubmitFrame(args.swap_chain, *args.image, args.generated, args.own);
   NotePresentFence(args.fence);
 }
 #endif

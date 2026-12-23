@@ -2522,10 +2522,26 @@ bool g_memory_pressure = false;  // the last check found less than the reserve l
 // Port 506 (dmc_devil-nx v1.0.1, 546fed5; dmc_upload_ring_reclaim): 'force', from ReclaimUploadMemoryLocked when an
 // upload chunk could not be made: the parked, pooled and cold textures go whatever the budget says (cold after
 // kColdFramesUrgent frames). Without force: as before.
+//
+// GTAVSWITCH360 (2026-12-24, gtav_textures_keep): on deko3d the budget left above is the heap sbrk never handed out. The
+// GPU region's free space, where a texture's memory comes from, was not in it (273 MB beside 240 in a 40-minute session of
+// the Lite), so the reserve was never met: every texture not drawn for 120 frames went at every check, 101,443 in 30
+// minutes, each untiled and uploaded again when it came back into view. The room counted is now the governor's (the heap's
+// and the region's, g_heap_free_mb), and while it is short only the oldest go, a few at a check. The same pixels.
+REXCVAR_DEFINE_BOOL(gtav_textures_keep, true, "GTAV",
+                    "Textures stay loaded while there is memory for them: the GPU region's free space counts as free "
+                    "(gtav_textures_keep_reserve_mb), and only the least recently drawn go when it is short");
+REXCVAR_DEFINE_INT32(gtav_textures_keep_reserve_mb, 320, "GTAV",
+                     "gtav_textures_keep: the MB free in the heap and the GPU region under which old textures go (over "
+                     "sasrt_memory_low_mb, so that textures go before anything else is cut)")
+    .range(64, 2048);
+constexpr size_t kOldestAtOnce = 48;
+
 void EvictColdTexturesLocked(uint64_t reserve, bool force = false) {
   const bool slots = Video::TextureSlotsInUseLocked() >= kEvictPressureSlots;
   uint64_t left = 0, used = 0, budget = 0;
   bool low = false;
+  bool oldest_only = false;  // gtav_textures_keep
   if (!slots) {
     const GpuMemoryUsage memory = QueryGpuMemory(State().device.get());
     if (memory.valid) {
@@ -2542,6 +2558,14 @@ void EvictColdTexturesLocked(uint64_t reserve, bool force = false) {
     // sasrt-nx (2026-11-09, sasrt_memory_governor; port 58): while the heap and the GPU region are low, too (the budget
     // is the driver's figure, the governor's is what a block or an allocation can still have)
     low = banjo::renut_gpu::MemoryLow();
+#if defined(PLUME_DEKO3D) && defined(__SWITCH__)
+    if (const uint32_t free_mb = banjo::renut_gpu::g_heap_free_mb.load(std::memory_order_relaxed);
+        free_mb != UINT32_MAX && REXCVAR_GET(gtav_textures_keep)) {
+      left = uint64_t(free_mb) << 20;
+      reserve = uint64_t(REXCVAR_GET(gtav_textures_keep_reserve_mb)) << 20;
+      oldest_only = !force && !low;
+    }
+#endif
     g_memory_pressure = force || left < reserve || low;
     if (!force && left >= reserve && !low)
       return;
@@ -2568,6 +2592,15 @@ void EvictColdTexturesLocked(uint64_t reserve, bool force = false) {
   }
   if (slots && !force)
     KeepOldestForTable(cold);  // port 599: the table only (slots is false whenever memory decided; force: every one)
+  if (oldest_only && cold.size() > kOldestAtOnce) {
+    const auto used = [](u32 va) {
+      const auto it = g_textures.find(va);
+      return it != g_textures.end() && it->second ? it->second->used_frame : uint64_t(0);
+    };
+    std::nth_element(cold.begin(), cold.begin() + kOldestAtOnce, cold.end(),
+                     [&](u32 a, u32 b) { return used(a) < used(b); });
+    cold.resize(kOldestAtOnce);
+  }
   for (u32 va : cold) {
     if (auto it = g_textures.find(va); it != g_textures.end())
       CountRtRelease(it->second.get(), g_rt_released_cold);  // blur-nx (2026-11-17, audit #5)

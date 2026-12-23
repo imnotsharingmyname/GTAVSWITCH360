@@ -22,6 +22,7 @@
 
 #include "gtav_clocks.h"
 #include "gtav_settings.h"
+#include "renut_engine/perf/frame_stats.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -52,13 +53,11 @@ REXCVAR_DEFINE_BOOL(gtav_script_timer_carry, true, "GTAV",
 REXCVAR_DEFINE_INT32(gtav_high_fps_gpu_us, 17000, "GTAV",
                      "Dynamic resolution's GPU budget in microseconds while the cap is above 30 (0: the usual one)")
     .range(0, 40000);
-REXCVAR_DEFINE_INT32(gtav_1080p_gpu_us, 23500, "GTAV",
-                     "gtav_high_fps_gpu_us with the 1080p picture: 40 fps is 25000")
-    .range(0, 40000);
 REXCVAR_DEFINE_BOOL(gtav_gpu_profile_once, true, "GTAV",
-                    "Logs the GPU's time by kind of work for a minute, once for each picture height, after two minutes of "
-                    "play in it (renut_gpu_profile)");
-REXCVAR_DECLARE(int32_t, gtav_output_height);
+                    "Logs the GPU's time by kind of work, then by pixel shader, once for each picture (gtav_picture), after "
+                    "20 s of play in it (renut_gpu_profile, banjo_renut_diag_gpu_shaders)");
+REXCVAR_DECLARE(int32_t, gtav_picture);
+REXCVAR_DECLARE(bool, banjo_renut_diag_gpu_shaders);
 REXCVAR_DECLARE(double, renut_gpu_profile);
 REXCVAR_DEFINE_BOOL(gtav_auto_frame_gen, false, "GTAV",
                     "frame_cap Auto: hold 30 fps with frame generation where the game cannot stay above 33 real fps "
@@ -109,37 +108,37 @@ void Store32(uint8_t* base, uint32_t a, uint32_t v) {
 void Mode(int cap, bool lsfg, bool fast) {
   gtav::g_cap_now.store(cap, std::memory_order_relaxed);
   gtav::g_lsfg_hold_off.store(!lsfg, std::memory_order_relaxed);
-  // 1080p: 40 fps is the aim there (the user, 2026-12-23), so the 3D height may use most of 25 ms.
-  gtav::g_gpu_budget_us.store(!fast ? 0
-                              : REXCVAR_GET(gtav_output_height) == 1080 ? REXCVAR_GET(gtav_1080p_gpu_us)
-                                                                         : REXCVAR_GET(gtav_high_fps_gpu_us),
-                              std::memory_order_relaxed);
+  gtav::g_gpu_budget_us.store(fast ? REXCVAR_GET(gtav_high_fps_gpu_us) : 0, std::memory_order_relaxed);
 }
 
-// A minute of the GPU's time by kind of work for each picture (720p, 1080p), once, from two minutes of play in it on:
-// what to make cheaper next. The timestamps cost a little time, so those minutes say so in the log.
+// Once for each picture, from 20 s of play in it on: 35 s of the GPU's time by kind of work, then 50 s by pixel shader
+// (one frame in eight timed). What to make cheaper next. The timestamps cost a little time, so the log says when.
 void ProfileGpu(double frame_ms) {
   static const bool on = REXCVAR_GET(gtav_gpu_profile_once);
-  if (!on || frame_ms >= 250) return;
-  static double played[2] = {0, 0};
-  static int running = -1;
-  const int picture = REXCVAR_GET(gtav_output_height) == 1080 ? 1 : 0;
-  if (running >= 0 && running != picture) {  // changed in the middle: that minute again later
-    REXCVAR_SET(renut_gpu_profile, 0.0);
-    played[running] = 0;
-    running = -1;
+  // Not over loads, menus and pauses, where the GPU has next to nothing to draw.
+  if (!on || frame_ms >= 250 || renut::frame_stats::Get().gpu_ms < 8.0) return;
+  static double played[6] = {};
+  static int stage[6] = {};  // 0 not yet, 1 by kind of work, 2 by shader, 3 done
+  static int now = -1;
+  const int picture = std::clamp(REXCVAR_GET(gtav_picture), 0, 5);
+  const auto set = [](double seconds, bool shaders) {
+    REXCVAR_SET(banjo_renut_diag_gpu_shaders, shaders);
+    REXCVAR_SET(renut_gpu_profile, seconds);
+  };
+  if (now >= 0 && now != picture) {  // changed in the middle: that picture again later
+    if (stage[now] == 1 || stage[now] == 2) {
+      set(0.0, false);
+      stage[now] = 0, played[now] = 0;
+      REXLOG_INFO("[gpu profile] picture {}: stopped, the picture was changed", now);
+    }
   }
-  const double was = played[picture];
+  now = picture;
   played[picture] += frame_ms;
-  if (was < 120000 && played[picture] >= 120000) {
-    running = picture;
-    REXCVAR_SET(renut_gpu_profile, 15.0);
-    REXLOG_INFO("[gpu minute] {}: starts", picture ? "1080p" : "720p");
-  } else if (running == picture && was < 182000 && played[picture] >= 182000) {
-    running = -1;
-    REXCVAR_SET(renut_gpu_profile, 0.0);
-    REXLOG_INFO("[gpu minute] {}: ends", picture ? "1080p" : "720p");
-  }
+  const int want = played[picture] < 20000 ? 0 : played[picture] < 55000 ? 1 : played[picture] < 105000 ? 2 : 3;
+  if (want == stage[picture]) return;
+  stage[picture] = want;
+  set(want == 1 ? 15.0 : want == 2 ? 20.0 : 0.0, want == 2);
+  REXLOG_INFO("[gpu profile] picture {}: {}", picture, want == 1 ? "by kind of work" : want == 2 ? "by pixel shader" : "done");
 }
 
 struct Phase {
@@ -280,7 +279,7 @@ void Played(double frame_ms, double wait_ms, int cap) {
               "frame generation {}, detail {:.1f}, battery {:.3f} %, picture {}",
               cap, 1000.0 * double(n) / sum, 1000.0 * double(low) / slow, s[n / 2], waited / double(n),
               gtav::g_lsfg_hold_off.load(std::memory_order_relaxed) ? "off" : "on",
-              gtav::g_detail.load(std::memory_order_relaxed), Battery(), REXCVAR_GET(gtav_output_height));
+              gtav::g_detail.load(std::memory_order_relaxed), Battery(), REXCVAR_GET(gtav_picture));
   ms.clear();
   sum = waited = 0;
 }
@@ -340,7 +339,7 @@ void BeforeGameLimiter(uint8_t* base) {
   g_game_wait_ms = 0;
   int cap = BlurFrameCapNow();
   gtav::ClocksForMode(cap);
-  gtav::settings::ApplyOutputHeight();
+  gtav::settings::ApplyPicture();
   ProfileGpu(frame_ms);
   if (!Bench(now, frame_ms, wait_ms)) {
     const bool battery = cap == -4;

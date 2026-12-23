@@ -570,6 +570,7 @@ void CountDepthOnly();
 [[gnu::always_inline]] inline bool DiagGpuShadersOn() {  // pgr4-nx (A/B 548)
   return DrawSwitchValue(kDsDiagGpuShaders, [] { return Latch().diag_gpu_shaders; });
 }  // banjo_renut_diag_gpu_shaders (package 28b): the GPU profile split by pixel shader
+void SyncDiagGpuShaders(bool on);  // GTAVSWITCH360: that switch while the game runs; the render thread, between frames
 // banjo_gpu_depth_words_view under Renut's renderer (package 28): textures over a depth resolve's memory sample its
 // words texture through a view instead of a copy (WordsViewSlot in render/textures.cpp). In-run A/B target 13. Counted:
 // binds of such a texture through the view or with the copy path.

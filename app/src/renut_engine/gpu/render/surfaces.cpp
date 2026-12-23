@@ -23,6 +23,7 @@
 #include "renut_engine/gpu/render/format.h"
 #include "renut_engine/gpu/render/graphics_options.h"
 #include "renut_engine/gpu/render/textures.h"
+#include "renut_engine/gpu/render/temporal.h"
 #include "renut_engine/gpu/render/ui_scale.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/guest/widescreen.h"
@@ -921,6 +922,7 @@ void LatchResolutionScaleLocked() {
     g_resolution_latched = true;
   }
   ++g_sasrt_frames;  // sasrt-nx (2026-11-09; port 58): once a frame (the Swap's latch)
+  temporal::NewFrameLocked();  // GTAVSWITCH360 (render/temporal.cpp)
 #if defined(PLUME_DEKO3D)
   // sasrt-nx (2026-11-09 night, sasrt_memory_emergency; port 58): a texture or a block plume could not make since the
   // last frame

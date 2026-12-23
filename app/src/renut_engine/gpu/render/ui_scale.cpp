@@ -26,6 +26,9 @@
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/render/surfaces.h"
+#include "renut_engine/gpu/render/temporal.h"
+#include "renut_engine/gpu/render/textures.h"
+#include <rex/cvar.h>
 
 #include "host_shaders/smaa_vs.spirv.h"
 #include "host_shaders/ui_depth_upscale_ps.spirv.h"
@@ -49,6 +52,10 @@
 #include "host_shaders/ui_upscale_ps.dxil.h"
 #include "host_shaders/ui_upscale_rcas_ps.dxil.h"
 #endif
+
+REXCVAR_DEFINE_BOOL(gtav_sharpen_native, false, "GTAV",
+                    "The 3D picture sharpened (FSR 1's RCAS, banjo_renut_upscale_sharpness) when it is drawn at the "
+                    "display's own height too, not only after enlarging. Set by gtav_picture = 2");
 
 namespace renut::gpu {
 // render/draw.cpp (banjo-nx 2026-11-24): a resolve left in the target's image, settled as at a whole clear.
@@ -401,6 +408,7 @@ HostSurface *UiDepthPassLocked(HostSurface *depth, bool begin, const plume::Rend
 
 void UiScaleForgetTargetLocked(const HostSurface *surface) {
   UiScalePass &p = g_pass;
+  temporal::ForgetTargetLocked(surface);
   if (p.target == surface) {
     Video::RetireLocked(std::move(p.framebuffer));
     p.target = nullptr;
@@ -411,6 +419,66 @@ void UiScaleForgetTargetLocked(const HostSurface *surface) {
   }
 }
 
+// GTAVSWITCH360 (2026-12-24, gtav_sharpen_native): the 3D already at the display's resolution, sharpened in place with
+// FSR 1's RCAS, as the enlarged picture is: a copy (one read a pixel), then RCAS back into the target. Before the HUD.
+bool SharpenInPlaceLocked(HostSurface *surface) {
+  VideoState &s = State();
+  UiScalePass &p = g_pass;
+  static uint64_t last_frame = ~0ull;  // once a frame, as SMAA
+  const double stops = banjo::renut_gpu::UpscaleSharpness();
+  if (stops < 0.0 || last_frame == TextureFrameLocked())
+    return false;
+  plume::RenderPipeline *copy = Pipeline(s, surface->format, kBilinear), *rcas = Pipeline(s, surface->format, kRcas);
+  const uint32_t slot = SurfaceSampleSlotLocked(surface);
+  HostSurface *const colors[] = {surface};
+  plume::RenderFramebuffer *target = GetFramebufferLocked(colors, 1, nullptr);
+  const uint32_t width = surface->scale.Size(surface->width), height = surface->scale.Size(surface->height);
+  if (!copy || !rcas || slot == kInvalidDescriptor || !target ||
+      !MakeSharpenTarget(s, p.sharpen, width, height, surface->format))
+    return false;
+  last_frame = TextureFrameLocked();
+  static const uint32_t kLabel = gpu_profile::Label("UI sharpen");
+  gpu_profile::Mark(s, kLabel);
+  plume::RenderCommandList *cmd = s.command_list;
+  const auto barriers = [&](plume::RenderTextureLayout game, plume::RenderTextureLayout own) {
+    plume::RenderTextureBarrier b[2];
+    uint32_t n = 0;
+    if (surface->layout != game)
+      b[n++] = plume::RenderTextureBarrier(surface->texture.get(), game);
+    if (p.sharpen.layout != own)
+      b[n++] = plume::RenderTextureBarrier(p.sharpen.texture.get(), own);
+    surface->layout = game;
+    p.sharpen.layout = own;
+    if (n)
+      cmd->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, b, n);
+  };
+  UtilityPush push{};
+  push.scale[0] = 1.0f / float(width);
+  push.scale[1] = 1.0f / float(height);
+  push.translate[0] = float(width);
+  push.translate[1] = float(height);
+  push.sampler_index = kPointClampSamplerSlot;
+  push.param0 = float(std::exp2(-stops));
+  cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+  const auto pass = [&](plume::RenderFramebuffer *fb, plume::RenderPipeline *pipeline, uint32_t source) {
+    push.texture_index = source;
+    cmd->setFramebuffer(fb);
+    cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
+    cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
+    cmd->setPipeline(pipeline);
+    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+    cmd->drawInstanced(3, 1, 0, 0);
+  };
+  barriers(plume::RenderTextureLayout::SHADER_READ, plume::RenderTextureLayout::COLOR_WRITE);
+  pass(p.sharpen.framebuffer.get(), copy, slot);
+  barriers(plume::RenderTextureLayout::COLOR_WRITE, plume::RenderTextureLayout::SHADER_READ);
+  pass(target, rcas, p.sharpen.slot);
+  ++surface->writes;  // banjo_renut_resolve_skip: the target changed
+  return true;
+}
+
 bool UiScaleAfterCompositeLocked(HostSurface *surface) {
   NoteCompositeLocked();
   VideoState &s = State();
@@ -419,6 +487,10 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface) {
       !s.command_list) {
     if (surface && surface->scale == UiScale())
       banjo::renut_gpu::CountUiUpscale(false);
+    if (REXCVAR_GET(gtav_sharpen_native) && !g_pass.failed && surface && !surface->depth && surface->texture &&
+        surface->samples == plume::RenderSampleCount::COUNT_1 && surface->scale == UiScale() && !UiRedirectedLocked() &&
+        s.command_list)
+      return SharpenInPlaceLocked(surface);
     return false;
   }
   const int32_t chosen = banjo::renut_gpu::UpscaleFilter();
@@ -450,7 +522,20 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface) {
   const uint32_t height = ui->scale.Size(ui->height);
   const double stops = banjo::renut_gpu::UpscaleSharpness();
   plume::RenderPipeline *rcas = filter == kEasu && stops >= 0.0 ? Pipeline(s, surface->format, kRcas) : nullptr;
-  const bool sharpen = rcas && MakeSharpenTarget(s, p.sharpen, width, height, surface->format);
+  // GTAVSWITCH360 (2026-12-24, gtav_temporal): the picture put together over the frames takes the first pass's place, and
+  // the pass below brings it into the target: RCAS, or with sharpening off a plain copy.
+  uint32_t temporal_slot = kInvalidDescriptor;
+  if (temporal::g_enlarge) {
+    TransitionSurfaceLocked(surface, plume::RenderTextureLayout::SHADER_READ);
+    temporal_slot = temporal::ResolveLocked(source_slot, source_width, source_height, width, height);
+  }
+  const bool put_together = temporal_slot != kInvalidDescriptor;
+  if (put_together) {
+    pipeline = Pipeline(s, surface->format, stops >= 0.0 ? kRcas : kBilinear);
+    if (!pipeline)
+      return false;
+  }
+  const bool sharpen = !put_together && rcas && MakeSharpenTarget(s, p.sharpen, width, height, surface->format);
   static const uint32_t kLabel = gpu_profile::Label("UI upscale");
   gpu_profile::Mark(s, kLabel);
   plume::RenderCommandList *cmd = s.command_list;
@@ -480,6 +565,15 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface) {
   push.translate[1] = float(source_height);
   push.texture_index = source_slot;
   push.sampler_index = kLinearClampSamplerSlot;
+  if (put_together) {
+    push.scale[0] = 1.0f / float(width);
+    push.scale[1] = 1.0f / float(height);
+    push.translate[0] = float(width);
+    push.translate[1] = float(height);
+    push.texture_index = temporal_slot;
+    push.sampler_index = kPointClampSamplerSlot;
+    push.param0 = float(std::exp2(-std::max(stops, 0.0)));
+  }
   cmd->setGraphicsPipelineLayout(s.utility_layout.get());
   cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
   cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);

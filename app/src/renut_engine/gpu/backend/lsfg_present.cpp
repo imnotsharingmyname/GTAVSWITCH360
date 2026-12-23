@@ -761,7 +761,7 @@ void Drain() {
   st.last_ns = 0;
 }
 
-void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real) {
+void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const DkImage *generated, bool own) {
   State &st = g_state;
   DkDevice dev = swap->device->dk;
   DkQueue queue = swap->device->queue;
@@ -808,12 +808,14 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real) {
   // The menu's mode at this frame: 1 or 2 generated frames per real one (the menu changes it at once).
   const uint32_t gens_wanted = 1u;  // x2 only (x3 removed 2026-12-08)
   const uint32_t key = (gw << 18) ^ (gh << 4) ^ (perf ? 2u : 0u) ^ (flow << 24) ^ gens_wanted;
-  if (st.gen && (st.gen->width() != gw || st.gen->height() != gh || st.gen->performance() != perf ||
+  if (own && st.gen)
+    st.gen->Reset();  // its history stops here
+  if (!own && st.gen && (st.gen->width() != gw || st.gen->height() != gh || st.gen->performance() != perf ||
                  st.gen->flow() != (flow >= 3 ? 4u : flow >= 2 ? 2u : 1u) || st.gen->GeneratedCount() != gens_wanted)) {
     dkQueueWaitIdle(queue);
     st.gen.reset();
   }
-  if (!st.gen && st.failed_key != key) {
+  if (!own && !st.gen && st.failed_key != key) {
     try {
       st.gen = std::make_unique<FrameGen>(dev, gw, gh, flow, perf, gens_wanted);
     } catch (const std::exception &e) {
@@ -844,7 +846,11 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real) {
   Copy(st.cmd, real, st.disp_real[k]->image, ow, oh);
   bool ready = false;
   bool dumping = false;
-  if (st.gen) {
+  if (own) {
+    ready = generated != nullptr;
+    if (ready)
+      Copy(st.cmd, *generated, st.disp_gen[k][0]->image, ow, oh);
+  } else if (st.gen) {
     Blit(st.cmd, real, ow, oh, st.gen->Input(), gw, gh);
     const uint32_t phase_now = st.gen->Phase();
     ready = st.gen->RecordInput(st.cmd);
@@ -906,7 +912,7 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real) {
   constexpr double kRefreshNs = 1e9 / 60.0;
   Job job;
   job.k = k;
-  job.gens = ready ? std::min(st.gen->GeneratedCount(), kMaxGens) : 0u;
+  job.gens = !ready ? 0u : own ? 1u : std::min(st.gen->GeneratedCount(), kMaxGens);
   job.interval_real = 1;
   // r111: modes 2 / 3 hold the real frames at 25 / 20 (40 / 50 ms a pair); mode 1 as before (the refreshes hold 30).
   const int mode_now = REXCVAR_GET(gtav_lsfg_mode);

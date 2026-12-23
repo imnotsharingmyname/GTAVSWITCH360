@@ -46,6 +46,7 @@
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/render/surfaces.h"
+#include "renut_engine/gpu/render/temporal.h"
 #include "renut_engine/gpu/render/textures.h"
 
 #include "../thirdparty/smaa/AreaTex.h"
@@ -654,7 +655,16 @@ bool SmaaOnlyCompositePs(uint64_t ps_hash) {
   return false;
 }
 
+static bool SmaaDrawLocked(HostSurface *surface);
+
+// GTAVSWITCH360 (2026-12-24, render/temporal.cpp): the 3D is done here, so the camera's motion is drawn too when a frame is
+// generated from it. No SMAA with the frames put together over time, which smooths the edges itself.
 bool SmaaRunLocked(HostSurface *surface) {
+  const bool motion = temporal::g_on && temporal::MotionLocked();
+  return (!temporal::g_enlarge && SmaaDrawLocked(surface)) || motion;
+}
+
+static bool SmaaDrawLocked(HostSurface *surface) {
   VideoState &s = State();
   Smaa &m = g_smaa;
   // blur-nx (2026-11-12): RGBA16F too. Blur composites into its 1280x720 float target (the 360's 2_10_10_10_FLOAT

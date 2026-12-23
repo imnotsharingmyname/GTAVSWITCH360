@@ -101,7 +101,12 @@ banjo_gpu_rect_split = true
 banjo_gpu_proof_depth_only = true
 banjo_gpu_edram4_split_tiles = true
 banjo_renut_textures_reserve_mb = 384
-banjo_renut_stream_cache_mb = 128
+# GTAVSWITCH360 (2026-12-24): each guest thread's host stack is heap: 45 threads held 360 MB at 8 MB each. The deepest
+# seen in every sampled session is 71 KB. 3 MB gives 225 MB back.
+switch_guest_stack_mb = 3
+# GTAVSWITCH360 (2026-12-24): some of that for converted vertices: 128 dropped 5-34 MB of them every 10 s in a 40-minute
+# session. While memory is short the governor still holds it to 96 or 48.
+banjo_renut_stream_cache_mb = 224
 banjo_cpu_native_bulk = true
 banjo_hot_guard_calls = 0
 banjo_hot_guard_period = 0
@@ -200,10 +205,10 @@ sasrt_dynamic_cpu_aware = false
 sasrt_dynamic_up_room_ms = 2.5
 banjo_renut_dynamic_handheld_low = 432
 banjo_renut_dynamic_handheld_high = 648
-# GTAVSWITCH360 (2026-12-23): the 1080p picture (gtav_output_height). At a fixed 720 lines it took 44 ms of GPU a frame at
-# 614 MHz (22.8 fps); 40 fps leaves 25.
-banjo_renut_dynamic_resolution_docked = true
-banjo_renut_dynamic_docked_low = 432
+# GTAVSWITCH360 (2026-12-24): the 1080p picture keeps its 3D at 720 lines (the user: sharp first). Dynamic from 432 lines
+# lost the sharpness and still took 29-33 ms of GPU a frame at 614 MHz: most of the cost does not follow the 3D height.
+banjo_renut_dynamic_resolution_docked = false
+banjo_renut_dynamic_docked_low = 720
 banjo_renut_dynamic_docked_high = 1080
 banjo_renut_dynamic_steps = 7
 banjo_renut_dynamic_gpu_ms = 26
@@ -230,7 +235,7 @@ banjo_deko3d_provisional_count = true
 banjo_renut_diag_terrain = false
 renut_shadow_resolution = "1x"
 renut_ambient_occlusion = "Half"
-banjo_xma_frame_cache_mb = 96
+banjo_xma_frame_cache_mb = 128
 banjo_renut_stream_redeem = false
 switch_perf_count_calls = false
 kernel_handle_lookup_striped = true

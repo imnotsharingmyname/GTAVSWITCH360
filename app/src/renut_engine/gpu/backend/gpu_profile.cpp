@@ -547,6 +547,7 @@ void BeginList(VideoState &s) {
     slot.ab_off = banjo::renut_gpu::g_ab_off_plain != 0;  // ssasr-nx (2026-12-01)
     slot.ab_target = banjo::renut_gpu::g_ab_off_plain;
     slot.diag_capture = false;
+    banjo::renut_gpu::SyncDiagGpuShaders(REXCVAR_GET(banjo_renut_diag_gpu_shaders));
     slot.regular_profile = REXCVAR_GET(renut_gpu_profile) > 0.0 && s.device->getCapabilities().queryPools;
     // banjo-nx (2026-10-19, GPU): with the per-shader breakdown (a timestamp at nearly every draw), one frame in
     // kShaderSample is timed; the report's averages are over the timed frames (draws are counted in them only).

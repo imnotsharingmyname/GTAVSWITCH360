@@ -71,6 +71,7 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
 #include "renut_engine/gpu/guest/resources.h"
 #include "renut_engine/gpu/render/shader_library.h"  // banjo-nx: ShaderBoolSpecMask
 #include "renut_engine/gpu/render/surfaces.h"
+#include "renut_engine/gpu/render/temporal.h"
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/render/vertex_format.h"
 #include "renut_engine/gpu/backend/video_internal.h"
@@ -18479,6 +18480,36 @@ inline void SteadyCase(u32 k, uint64_t since, u32 slots = 0) {
     c.case_slots[k] += slots;
 }
 
+// GTAVSWITCH360 (2026-12-24, render/temporal.cpp): a scene draw's viewport, shifted by the frame's part of a pixel. Not
+// after the final composite (the HUD), nor for a vertex shader that reads no world-view-projection (c8-c11).
+[[gnu::noinline]] void ShiftSceneDrawLocked(plume::RenderViewport &shifted, const ViewportState &viewport,
+                                            const Targets &targets, const FloatConstants &constants,
+                                            const ShaderRecord *vs, const DrawCall &call) {
+  if (!targets.depth || viewport.screen_space || (vs->entry && !(vs->entry->floatConstants[0] & 0xF00u)) ||
+      UiRedirectedLocked())
+    return;
+  temporal::ShiftLocked(shifted, targets.depth, targets.scale.Size(targets.guest_width),
+                        targets.scale.Size(targets.guest_height), viewport.depth_remap, call.count,
+                        constants.Register(0), constants.Register(4), constants.Register(8), constants.Register(12));
+}
+
+// PushFloatConstants for a draw's vertex shader, and the shift for the viewport it sets later. In place of a call that was
+// there: another branch or call in FastDrawLocked or DrawStateLockedInner changes their shape, and the compiler then
+// drops their recorded profiles (-Wcoverage-mismatch lists them).
+[[gnu::noinline]] void PushFloatConstantsAndShift(plume::RenderCommandList *cmd, const FloatConstants &constants,
+                                                  const u32 used[8], ConstantUpload &last, const ShaderRecord *vs,
+                                                  uint64_t ubo, const GroupSummary &summary,
+                                                  const plume::RenderViewport *&drawn, const ViewportState &viewport,
+                                                  const Targets &targets, const DrawCall &call) {
+  if (temporal::g_on) [[unlikely]] {
+    static plume::RenderViewport shifted;
+    shifted = viewport.viewport;
+    ShiftSceneDrawLocked(shifted, viewport, targets, constants, vs, call);
+    drawn = &shifted;
+  }
+  PushFloatConstants(cmd, constants, used, last, vs->entry, ubo, summary);
+}
+
 REXCVAR_DEFINE_BOOL(renut_profile_mark_kept, true, "Renut",
                     "Renut's renderer, with renut_gpu_profile on: a fast draw that keeps its targets marks their "
                     "label for the GPU profile itself instead of binding the targets again at every draw of a timed "
@@ -19653,10 +19684,11 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   }
   uint64_t steady_sub_t7 = steady_on ? SteadyTicks() : 0;  // renut_steady_census: float constants
   const FloatConstants vs_constants = DrawFloatConstants(device_state, replay, false);
+  const plume::RenderViewport *drawn_viewport = &f.viewport.viewport;  // GTAVSWITCH360 (render/temporal.cpp)
 #if defined(PLUME_DEKO3D)
   g_diag_draw_no_ps = !ps;  // banjo-nx (2026-10-28, diagnostic)
-  PushFloatConstants(cmd, vs_constants, vs_used, g_bound.pushed_vs, vs->entry, g_pushed_buffers.address,
-                     DrawSummaryOf(*vs));
+  PushFloatConstantsAndShift(cmd, vs_constants, vs_used, g_bound.pushed_vs, vs, g_pushed_buffers.address,
+                     DrawSummaryOf(*vs), drawn_viewport, f.viewport, targets, call);
   // banjo-nx (2026-10-27, render thread night, A/B 31): no pixel shader, no pixel constants to push. The replay's pixel
   // dirty groups are left set, so the next draw with a pixel shader compares every group written since its last push
   // (PushFloatConstants' tracked case), as if this draw were not there.
@@ -20198,7 +20230,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     plume::Deko3DPrefetchPipelineShaders(pipeline);  // banjo-nx (2026-10-27): while the viewport and layout go first
 #endif
   uint64_t steady_sub_t13 = steady_on ? SteadyTicks() : 0;  // renut_steady_census: viewport, pipeline and push binds
-  SetViewport(cmd, f.viewport.viewport, f.viewport.scissor, targets.color_count);
+  SetViewport(cmd, *drawn_viewport, f.viewport.scissor, targets.color_count);
   if (!g_bound.layout) {
     cmd->setGraphicsPipelineLayout(s.draw_layout.get());
     cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
@@ -24246,14 +24278,15 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
 #else
   constexpr bool pushed = false;
 #endif
+  const plume::RenderViewport *drawn_viewport = &viewport.viewport;  // GTAVSWITCH360 (render/temporal.cpp)
   UploadAllocation vs_alloc, ps_alloc;
   if (pushed) {
 #if defined(PLUME_DEKO3D)
     plume::RenderCommandList *cmd = s.command_list;
     g_diag_draw_no_ps = !ps;  // banjo-nx (2026-10-28, diagnostic)
     // banjo-nx (2026-10-23): the shaders' summaries from their records (DrawSummaryOf), not a memo per draw.
-    PushFloatConstants(cmd, vs_constants, vs_used, g_bound.pushed_vs, vs->entry, g_pushed_buffers.address,
-                       DrawSummaryOf(*vs));
+    PushFloatConstantsAndShift(cmd, vs_constants, vs_used, g_bound.pushed_vs, vs, g_pushed_buffers.address,
+                       DrawSummaryOf(*vs), drawn_viewport, viewport, targets, call);
     PushFloatConstants(cmd, ps_constants, ps_used, g_bound.pushed_ps, ps ? ps->entry : nullptr,
                        g_pushed_buffers.address + kPushedFloatStride, ps ? DrawSummaryOf(*ps) : SummaryOf(kNoRegisters));
     // The replay's dirty masks were cleared for the pushed models: the ring uploads' tracking of them no longer holds.
@@ -24611,8 +24644,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // key: off, such draws are rasterized as before the port.
   const bool export_only_draw = vs->export_only && banjo::renut_gpu::ExportOnlyDrawsOn() &&
                                 sasrt::gpu_round::On(sasrt::gpu_round::kExportDiscard);
-  SetViewport(cmd, viewport.viewport, export_only_draw ? plume::RenderRect(0, 0, 0, 0) : viewport.scissor,
-              targets.color_count);
+  const plume::RenderRect drawn_scissor = export_only_draw ? plume::RenderRect(0, 0, 0, 0) : viewport.scissor;
+  SetViewport(cmd, *drawn_viewport, drawn_scissor, targets.color_count);
 #if defined(PLUME_DEKO3D)
   // sasrt-nx (2026-11-08, sasrt_gpu_export_raster_discard; the second GPU round): and the rasterizer off for it: its
   // vertex shader runs and exports as before, and its primitives are dropped before clipping and setup instead of at the

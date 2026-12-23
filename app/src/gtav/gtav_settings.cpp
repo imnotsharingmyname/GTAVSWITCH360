@@ -20,11 +20,18 @@ REXCVAR_DEFINE_INT32(gtav_resolution, 432, "GTAV",
                      "Height of the 3D picture in handheld mode, in lines: 432 (768x432), 576 (1024x576) or 720 "
                      "(1280x720). Applied when the game starts: it sets banjo_renut_render_height_handheld")
     .range(432, 720);
-REXCVAR_DEFINE_INT32(gtav_output_height, 0, "GTAV",
-                     "Height of the finished picture, in lines: 720, 1080 (which the Switch Lite shrinks to its screen; the "
-                     "3D picture then takes the docked range, banjo_renut_dynamic_docked_low to _high), or 0: the console's "
-                     "mode, or Reverse-NX's, decides")
-    .range(0, 1080);
+REXCVAR_DEFINE_INT32(gtav_picture, 0, "GTAV",
+                     "The picture: 1 = 1920x1080 with the 3D at banjo_renut_render_height_docked lines (720), which the "
+                     "Switch Lite shrinks to its screen; 2 = 1280x720 with the 3D at 720 lines, sharpened; 3 = 1280x720 "
+                     "with the 3D between banjo_renut_dynamic_handheld_low and _high lines; 4 and 5 (EXPERIMENTAL) = 1920x1080 "
+                     "and 1280x720 put together over the frames from 3D of gtav_temporal_height lines (gtav_temporal); 0 = the console's mode, or "
+                     "Reverse-NX's, decides")
+    .range(0, 5);
+REXCVAR_DEFINE_INT32(gtav_temporal_height, 540, "GTAV", "gtav_picture 4 and 5: the 3D's lines").range(360, 720);
+REXCVAR_DECLARE(bool, gtav_temporal);
+REXCVAR_DECLARE(int32_t, banjo_renut_render_height_docked);
+REXCVAR_DECLARE(bool, banjo_renut_dynamic_resolution_handheld);
+REXCVAR_DECLARE(bool, gtav_sharpen_native);
 REXCVAR_DECLARE(int32_t, gtav_density);
 REXCVAR_DECLARE(int32_t, banjo_renut_render_height_handheld);
 
@@ -66,15 +73,27 @@ void Save() {
   for (std::string_view name : kSettings) out << name << '=' << rex::cvar::GetFlagByName(name) << '\n';
 }
 
-void ApplyOutputHeight() {
-  const int32_t lines = REXCVAR_GET(gtav_output_height);
-  rex::ui::switch_saltynx::ForceMode(lines == 1080 ? 1 : lines == 720 ? 0 : -1);
+void ApplyPicture() {
+  static int32_t applied = 0;
+  const int32_t picture = REXCVAR_GET(gtav_picture);
+  if (picture == applied) return;
+  applied = picture;
+  rex::ui::switch_saltynx::ForceMode(picture == 1 || picture == 4 ? 1 : picture >= 2 ? 0 : -1);
+  static const int32_t docked_height = REXCVAR_GET(banjo_renut_render_height_docked);
+  REXCVAR_SET(gtav_temporal, picture >= 4);
+  REXCVAR_SET(banjo_renut_render_height_docked, picture == 4 ? REXCVAR_GET(gtav_temporal_height) : docked_height);
+  REXCVAR_SET(banjo_renut_dynamic_resolution_handheld, picture != 2 && picture != 5);
+  REXCVAR_SET(gtav_sharpen_native, picture == 2);
+  if (picture == 2) REXCVAR_SET(banjo_renut_render_height_handheld, 720);
+  if (picture == 5) REXCVAR_SET(banjo_renut_render_height_handheld, REXCVAR_GET(gtav_temporal_height));
+  REXLOG_INFO("[settings] picture {} (gtav_picture)", picture);
 }
 
 void Load() {
-  ApplyOutputHeight();  // before the window opens
+  ApplyPicture();  // before the window opens
   if (REXCVAR_GET(gtav_settings_file)) Read();
-  REXCVAR_SET(banjo_renut_render_height_handheld, REXCVAR_GET(gtav_resolution));
+  if (REXCVAR_GET(gtav_picture) != 2 && REXCVAR_GET(gtav_picture) != 5)
+    REXCVAR_SET(banjo_renut_render_height_handheld, REXCVAR_GET(gtav_resolution));
   REXLOG_INFO("[settings] 3D picture {} lines in handheld mode, population density {} %", REXCVAR_GET(gtav_resolution),
               REXCVAR_GET(gtav_density));
 }

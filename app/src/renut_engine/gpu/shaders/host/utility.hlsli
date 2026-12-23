@@ -4,6 +4,7 @@
 //   push  : UtilityPush                (b0, space2), vertex + pixel stages
 // Must match BuildUtilityLayout in video.cpp.
 
+#ifndef UTILITY_OWN_PUSH  // ui_temporal_ps.hlsl declares its own
 struct UtilityPush
 {
     float2 scale;
@@ -18,6 +19,7 @@ struct UtilityPush
 [[vk::push_constant]] ConstantBuffer<UtilityPush> g_Push;
 #else
 ConstantBuffer<UtilityPush> g_Push : register(b0, space2);
+#endif
 #endif
 
 // A shader that reads the table as another texture type (depth_resolve.hlsli)

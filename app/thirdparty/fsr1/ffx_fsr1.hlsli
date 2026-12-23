@@ -42,11 +42,6 @@ float FsrLuma2(float3 c)
     return c.b * 0.5 + (c.r * 0.5 + c.g);
 }
 
-float3 FsrLoad(Texture2D<float4> source, int2 p, int2 last)
-{
-    return source.Load(int3(clamp(p, int2(0, 0), last), 0)).rgb;
-}
-
 void FsrEasuSet(inout float2 dir, inout float len, float w, float lA, float lB, float lC, float lD, float lE)
 {
     const float dc = lD - lC;
@@ -67,12 +62,8 @@ void FsrEasuSet(inout float2 dir, inout float len, float w, float lA, float lB, 
     len += lenY * w;
 }
 
-void FsrEasuTap(inout float3 aC, inout float aW, float2 off, float2 dir, float2 len, float lob, float clp, float3 c)
+void FsrEasuTap(inout float3 aC, inout float aW, float2 v, float lob, float clp, float3 c)
 {
-    float2 v;
-    v.x = off.x * dir.x + off.y * dir.y;
-    v.y = off.x * -dir.y + off.y * dir.x;
-    v *= len;
     const float d2 = min(v.x * v.x + v.y * v.y, clp);
     float wB = 2.0 / 5.0 * d2 - 1.0;
     float wA = lob * d2 - 1.0;
@@ -84,23 +75,34 @@ void FsrEasuTap(inout float3 aC, inout float aW, float2 off, float2 dir, float2 
     aW += w;
 }
 
-float3 FsrEasu(Texture2D<float4> source, float2 pp, int2 last)
+// GTAVSWITCH360 (2026-12-24): the texels read through a point sampler that clamps, with constant offsets, instead of loads
+// whose coordinates the shader clamps: the same texels, fewer instructions. rcpSize: 1 / the source's size.
+#define FSR_TEXEL(x, y) source.SampleLevel(pointClamp, centre, 0, int2(x, y)).rgb
+
+// flatColor: the source filtered bilinearly at this pixel. Where the four nearest texels are within one 8-bit level of each
+// other it is the answer: EASU's own is clamped to those four, so the two are at most that level apart.
+float3 FsrEasu(Texture2D<float4> source, SamplerState pointClamp, float2 pp, float2 rcpSize, float3 flatColor)
 {
     const float2 fp = floor(pp);
     pp -= fp;
-    const int2 f = int2(fp);
-    const float3 b = FsrLoad(source, f + int2(0, -1), last);
-    const float3 c = FsrLoad(source, f + int2(1, -1), last);
-    const float3 e = FsrLoad(source, f + int2(-1, 0), last);
-    const float3 fC = FsrLoad(source, f, last);
-    const float3 g = FsrLoad(source, f + int2(1, 0), last);
-    const float3 h = FsrLoad(source, f + int2(2, 0), last);
-    const float3 i = FsrLoad(source, f + int2(-1, 1), last);
-    const float3 j = FsrLoad(source, f + int2(0, 1), last);
-    const float3 k = FsrLoad(source, f + int2(1, 1), last);
-    const float3 l = FsrLoad(source, f + int2(2, 1), last);
-    const float3 n = FsrLoad(source, f + int2(0, 2), last);
-    const float3 o = FsrLoad(source, f + int2(1, 2), last);
+    const float2 centre = (fp + 0.5) * rcpSize;
+    const float3 fC = FSR_TEXEL(0, 0);
+    const float3 g = FSR_TEXEL(1, 0);
+    const float3 j = FSR_TEXEL(0, 1);
+    const float3 k = FSR_TEXEL(1, 1);
+    const float3 min4 = min(min(fC, g), min(j, k));
+    const float3 max4 = max(max(fC, g), max(j, k));
+    const float3 range = max4 - min4;
+    [branch] if (max(range.r, max(range.g, range.b)) < 1.5 / 255.0)
+        return flatColor;
+    const float3 b = FSR_TEXEL(0, -1);
+    const float3 c = FSR_TEXEL(1, -1);
+    const float3 e = FSR_TEXEL(-1, 0);
+    const float3 h = FSR_TEXEL(2, 0);
+    const float3 i = FSR_TEXEL(-1, 1);
+    const float3 l = FSR_TEXEL(2, 1);
+    const float3 n = FSR_TEXEL(0, 2);
+    const float3 o = FSR_TEXEL(1, 2);
     const float bL = FsrLuma2(b);
     const float cL = FsrLuma2(c);
     const float eL = FsrLuma2(e);
@@ -132,33 +134,43 @@ float3 FsrEasu(Texture2D<float4> source, float2 pp, int2 last)
     const float2 len2 = float2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
     const float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
     const float clp = FsrRcpLo(lob);
-    const float3 min4 = min(min(fC, g), min(j, k));
-    const float3 max4 = max(max(fC, g), max(j, k));
+    // GTAVSWITCH360 (2026-12-24): a tap's offset, rotated by dir and scaled by len2, is a column's part and a row's part:
+    // each made once here instead of the whole product at every tap (the same sum in another order).
+    const float2 stepX = float2(dir.x, -dir.y) * len2;
+    const float2 stepY = float2(dir.y, dir.x) * len2;
+    const float2 vx0 = stepX * -pp.x;
+    const float2 vxm1 = vx0 - stepX;
+    const float2 vx1 = vx0 + stepX;
+    const float2 vx2 = vx1 + stepX;
+    const float2 vy0 = stepY * -pp.y;
+    const float2 vym1 = vy0 - stepY;
+    const float2 vy1 = vy0 + stepY;
+    const float2 vy2 = vy1 + stepY;
     float3 aC = float3(0.0, 0.0, 0.0);
     float aW = 0.0;
-    FsrEasuTap(aC, aW, float2(0.0, -1.0) - pp, dir, len2, lob, clp, b);
-    FsrEasuTap(aC, aW, float2(1.0, -1.0) - pp, dir, len2, lob, clp, c);
-    FsrEasuTap(aC, aW, float2(-1.0, 1.0) - pp, dir, len2, lob, clp, i);
-    FsrEasuTap(aC, aW, float2(0.0, 1.0) - pp, dir, len2, lob, clp, j);
-    FsrEasuTap(aC, aW, float2(0.0, 0.0) - pp, dir, len2, lob, clp, fC);
-    FsrEasuTap(aC, aW, float2(-1.0, 0.0) - pp, dir, len2, lob, clp, e);
-    FsrEasuTap(aC, aW, float2(1.0, 1.0) - pp, dir, len2, lob, clp, k);
-    FsrEasuTap(aC, aW, float2(2.0, 1.0) - pp, dir, len2, lob, clp, l);
-    FsrEasuTap(aC, aW, float2(2.0, 0.0) - pp, dir, len2, lob, clp, h);
-    FsrEasuTap(aC, aW, float2(1.0, 0.0) - pp, dir, len2, lob, clp, g);
-    FsrEasuTap(aC, aW, float2(1.0, 2.0) - pp, dir, len2, lob, clp, o);
-    FsrEasuTap(aC, aW, float2(0.0, 2.0) - pp, dir, len2, lob, clp, n);
+    FsrEasuTap(aC, aW, vx0 + vym1, lob, clp, b);
+    FsrEasuTap(aC, aW, vx1 + vym1, lob, clp, c);
+    FsrEasuTap(aC, aW, vxm1 + vy1, lob, clp, i);
+    FsrEasuTap(aC, aW, vx0 + vy1, lob, clp, j);
+    FsrEasuTap(aC, aW, vx0 + vy0, lob, clp, fC);
+    FsrEasuTap(aC, aW, vxm1 + vy0, lob, clp, e);
+    FsrEasuTap(aC, aW, vx1 + vy1, lob, clp, k);
+    FsrEasuTap(aC, aW, vx2 + vy1, lob, clp, l);
+    FsrEasuTap(aC, aW, vx2 + vy0, lob, clp, h);
+    FsrEasuTap(aC, aW, vx1 + vy0, lob, clp, g);
+    FsrEasuTap(aC, aW, vx1 + vy2, lob, clp, o);
+    FsrEasuTap(aC, aW, vx0 + vy2, lob, clp, n);
     return min(max4, max(min4, aC * (1.0 / aW)));
 }
 
-float4 FsrRcas(Texture2D<float4> source, int2 sp, int2 last, float sharpness)
+float4 FsrRcas(Texture2D<float4> source, SamplerState pointClamp, float2 centre, float sharpness)
 {
-    const float3 b = FsrLoad(source, sp + int2(0, -1), last);
-    const float3 d = FsrLoad(source, sp + int2(-1, 0), last);
-    const float4 ee = source.Load(int3(sp, 0));
+    const float3 b = FSR_TEXEL(0, -1);
+    const float3 d = FSR_TEXEL(-1, 0);
+    const float4 ee = source.SampleLevel(pointClamp, centre, 0);
     const float3 e = ee.rgb;
-    const float3 f = FsrLoad(source, sp + int2(1, 0), last);
-    const float3 h = FsrLoad(source, sp + int2(0, 1), last);
+    const float3 f = FSR_TEXEL(1, 0);
+    const float3 h = FSR_TEXEL(0, 1);
     const float3 mn4 = min(min(b, d), min(f, h));
     const float3 mx4 = max(max(b, d), max(f, h));
     const float3 hitMin = select(mx4 > 0.0, min(mn4, e) / (4.0 * mx4), float3(1.0, 1.0, 1.0));

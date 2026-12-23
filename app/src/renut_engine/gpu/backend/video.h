@@ -66,6 +66,7 @@ struct UtilityPush {
   float param1;
 };
 static_assert(sizeof(UtilityPush) == 32);
+constexpr uint32_t kUtilityPushBytes = 96;  // GTAVSWITCH360: the layout's; render/temporal.cpp pushes all of it
 
 // Matches StreamConvertPush in shaders/host/stream_convert_cs.hlsl.
 constexpr uint32_t kStreamConvertMaxElements = 8;

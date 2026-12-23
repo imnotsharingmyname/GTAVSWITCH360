@@ -97,18 +97,33 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
                   {ru ? "Экономия батареи (30)" : "Battery saver (30)", "Battery", "\"Battery\""},
                   {ru ? "30 с генерацией кадров" : "30 fps + frame generation", "30", "\"30\""}};
   rows.push_back(std::move(mode));
-  if (rex::cvar::GetFlagInfo("gtav_output_height")) {  // gtav_settings.cpp; applied by gtav_high_fps.cpp
+  if (rex::cvar::GetFlagInfo("gtav_picture")) {  // gtav_settings.cpp; applied by gtav_high_fps.cpp
     Setting picture;
-    picture.key = "gtav_output_height";
+    picture.key = "gtav_picture";
     picture.label = ru ? "Картинка" : "Picture";
-    picture.help = ru ? "1080p: чётче, но больше работы для графики; высота 3D сама меняется от 432 до 1080 строк ради 40 FPS. "
-                        "720p: быстрее."
-                      : "1080p: a sharper picture, shrunk to this screen, for more graphics work. The 3D height moves "
-                        "between 432 and 1080 lines by itself, for 40 fps first. 720p: faster, 432 to 648 lines.";
-    picture.choices = {{"1080p", "1080", "1080"},
-                       {"720p", "720", "720"},
+    picture.help = ru ? "1080p и чёткая 720p рисуют 3D в 720 строк всегда. Чёткая 720p - размер этого экрана, меньше работы. "
+                        "Быстрая 720p снижает 3D до 432 строк."
+                      : "Sharp 1080p and Sharp 720p always draw the 3D at 720 lines. Sharp 720p is this screen's own size, "
+                        "for less work. Fast 720p lowers the 3D to as little as 432 lines. The two tests build a sharp picture from "
+                        "several frames of 540 lines: watch for trails behind moving cars.";
+    picture.choices = {{ru ? "Чёткая 1080p" : "Sharp 1080p", "1", "1"},
+                       {ru ? "Чёткая 720p" : "Sharp 720p", "2", "2"},
+                       {ru ? "Быстрая 720p" : "Fast 720p", "3", "3"},
+                       {ru ? "Тест: 1080p из кадров" : "Test: 1080p from frames", "4", "4"},
+                       {ru ? "Тест: 720p из кадров" : "Test: 720p from frames", "5", "5"},
                        {ru ? "Как в консоли" : "The console's mode", "0", "0"}};
     rows.push_back(std::move(picture));
+  }
+  if (rex::cvar::GetFlagInfo("gtav_frame_motion")) {  // render/temporal.cpp
+    Setting frames;
+    frames.key = "gtav_frame_motion";
+    frames.label = ru ? "Генерация кадров" : "Generated frames";
+    frames.help = ru ? "Как делать промежуточные кадры, когда генерация включена (режим 30 с генерацией, Авто)."
+                     : "How the frames in between are made when frame generation runs (30 fps + frame generation, Auto). "
+                       "The test follows the camera's real motion at full sharpness.";
+    frames.choices = {{"Lossless Scaling", "false", "false"},
+                      {ru ? "Тест: по движению камеры" : "Test: camera motion", "true", "true"}};
+    rows.push_back(std::move(frames));
   }
   if (rex::cvar::GetFlagInfo("gtav_mode_clocks")) {  // gtav_clocks.cpp
     Setting clocks;
