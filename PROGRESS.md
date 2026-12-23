@@ -27,6 +27,18 @@ title), handheld, launched from the HOME menu icon. Figures come from the game's
 - Hot functions by the profile's counts: the first is 1.8 % and the first 40 together 17 %, so no few functions can be
   rewritten for a large gain; the sampled profile of the next session (`switch_profile_window_s`) will show waits too.
 
+### The console's session of 2026-12-23, 17:28 (29 minutes, CPU 1785, GPU 460.8, memory 2133 MHz, no crash)
+
+- About 10 of the 29 minutes stood idle at 55 fps; the play itself ran at 24-35 fps with 325-349 % of four cores busy.
+- The heap stayed at 1877-1898 MB from minute 8 to the end: the lost command memory (28 MB a minute before) is gone.
+- GPU 28-31 ms a frame in most outdoor scenes at 432 lines, the lowest step: at 460.8 MHz the GPU limits too.
+- Unlocked: 36.8 fps under 1800 draws a frame, 34.3 up to 2600, 25.4 above. Heavy windows, CPU ms a frame: main thread
+  22.8, render thread 22.8, the game's jobs 20.5 + 13.3 + 9.0 + 7.6 + 6.0.
+- FSR 4.1.2 Lite, exact, the lite model to 1024x576: 33.75 ms at 460.8 MHz (the app was closed before the packed ones).
+- The CPU samples fell in the idle time; the next session takes them early.
+- New, not run on a console: `gtav_auto_detail` (draw distance, shadow reach and traffic ease down only while a scene is
+  too heavy), battery lines (`[power]`), and a comparison of the player's detail with the lightest.
+
 ## Done
 
 | Milestone | State |

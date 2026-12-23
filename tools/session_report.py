@@ -21,6 +21,10 @@ for l in lines:
                   r'.*?GPU: mean ([\d.]+)', l)
     if m and float(m[2]) > 15:  # menus and loading left out
         pace.append([float(x) for x in m.groups()])
+idle = [p for p in pace if p[3] < 5]  # a pause screen or an empty view: next to no drawing, and it lifts the mean
+if len(idle) < len(pace):
+    pace = [p for p in pace if p[3] >= 5]
+    print(f'{len(idle)} idle windows left out (render thread under 5 ms)')
 if pace:
     n = sum(p[0] for p in pace)
     mean = lambda k: sum(p[0] * p[k] for p in pace) / n

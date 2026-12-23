@@ -12,6 +12,9 @@ extern std::atomic<bool> g_lsfg_hold_off;
 // The GPU budget of the dynamic resolution while the cap is above 30, in microseconds; 0: the player's.
 extern std::atomic<int> g_gpu_budget_us;
 
+// 1: the player's detail; 0: the lightest that the automatic detail goes to (gtav_density.cpp).
+extern std::atomic<float> g_detail;
+
 int SafeCap(int fps);                 // keeps a cap out of the band where the game's vehicles are too fast
 void NoteLimiterWait(double ms);      // renutFrameLimit, once a frame
 void NoteGameLimiter(double ms);      // the time in the game's own limiter

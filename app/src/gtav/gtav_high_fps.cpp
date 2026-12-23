@@ -20,6 +20,7 @@
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
+#include <rex/platform.h>
 #include <rex/ppc.h>
 
 #include <algorithm>
@@ -29,6 +30,10 @@
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
+
+#if REX_PLATFORM_SWITCH
+#include <switch/services/psm.h>
+#endif
 
 REXCVAR_DEFINE_BOOL(gtav_vehicle_safe_cap, true, "GTAV",
                     "Frame caps of 56 to 64, and no cap, run at 55: at 60 the game's vehicles accelerate about half as "
@@ -42,9 +47,12 @@ REXCVAR_DEFINE_INT32(gtav_high_fps_gpu_us, 17000, "GTAV",
 REXCVAR_DEFINE_BOOL(gtav_auto_frame_gen, false, "GTAV",
                     "frame_cap Auto: hold 30 fps with frame generation where the game cannot stay above 33 real fps "
                     "(false: real frames only, as many as it makes)");
+REXCVAR_DEFINE_BOOL(gtav_auto_detail, true, "GTAV",
+                    "Draw distance, sun shadow reach and traffic go down in steps while a scene is too heavy (under 30 "
+                    "fps at a cap of 30, under 38 above it) and come back after it; the settings are the most it uses");
 REXCVAR_DEFINE_INT32(gtav_auto_bench_s, 0, "GTAV",
-                     "Compare 30 fps with frame generation, 30 without it and up to 55 real, this many seconds each, "
-                     "twice, from gtav_auto_bench_start_s on; the results go to the log ([bench]). 0: off")
+                     "Compare up to 55 real fps with the player's detail and with the lightest, and 30 fps with the "
+                     "lightest, this many seconds each, twice, from gtav_auto_bench_start_s on; the results go to the log ([bench]). 0: off")
     .range(0, 600);
 REXCVAR_DEFINE_INT32(gtav_auto_bench_start_s, 150, "GTAV", "Seconds after the start when the comparison begins")
     .range(0, 7200);
@@ -55,6 +63,7 @@ namespace gtav {
 std::atomic<int> g_cap_now{0};
 std::atomic<bool> g_lsfg_hold_off{false};
 std::atomic<int> g_gpu_budget_us{0};
+std::atomic<float> g_detail{1.0f};
 }  // namespace gtav
 
 namespace {
@@ -86,11 +95,22 @@ struct Phase {
   const char* name;
   int cap;
   bool lsfg;
+  float detail;
 };
-constexpr Phase kPhases[] = {{"30 fps with frame generation", 30, true},
-                             {"30 fps", 30, false},
-                             {"up to 55 real fps", kHigh, false}};
+constexpr Phase kPhases[] = {{"up to 55 real fps, the player's detail", kHigh, false, 1.0f},
+                             {"up to 55 real fps, the lightest detail", kHigh, false, 0.0f},
+                             {"30 fps, the lightest detail", 30, false, 0.0f}};
 constexpr int kPhaseCount = int(std::size(kPhases)), kRounds = 2;
+
+// The battery's charge in percent, with its fraction; below 0: not known.
+double Battery() {
+#if REX_PLATFORM_SWITCH
+  static const bool ready = R_SUCCEEDED(psmInitialize());
+  double percent = 0;
+  if (ready && R_SUCCEEDED(psmGetRawBatteryChargePercentage(&percent))) return percent;
+#endif
+  return -1;
+}
 
 void Report(int index, std::vector<float>& ms, double waited) {
   if (ms.size() < 60) return;
@@ -104,6 +124,7 @@ void Report(int index, std::vector<float>& ms, double waited) {
               "fps, longest {:.1f} ms; {:.2f} ms a frame in the limiter",
               kPhases[index % kPhaseCount].name, index / kPhaseCount + 1, n, sum / double(n), 1000.0 * double(n) / sum,
               ms[n / 2], 1000.0 * double(low) / slow, ms.back(), waited / double(n));
+  REXLOG_INFO("[bench] battery {:.3f} %", Battery());
 }
 
 // True while the comparison runs.
@@ -130,11 +151,39 @@ bool Bench(Clock::time_point now, double frame_ms, double wait_ms) {
     const Phase& p = kPhases[index % kPhaseCount];
     REXLOG_INFO("[bench] {} (round {}) starts", p.name, index / kPhaseCount + 1);
     Mode(p.cap, p.lsfg, p.cap > 30);
+    gtav::g_detail.store(p.detail, std::memory_order_relaxed);
   } else if (at - double(want) * seconds > 3.0) {  // the first seconds settle the resolution
     ms.push_back(float(frame_ms));
     waited += wait_ms;
   }
   return true;
+}
+
+// gtav_auto_detail. What the Switch's own large ports do for good (shorter draw distance and shadows, fewer people) only
+// where a scene needs it: the console's session of 2026-12-23 made 36.8 fps under 1800 draws and 25.4 over 2600.
+void Detail(Clock::time_point now, int cap, double frame_ms, double wait_ms) {
+  static double frame = 25, work = 25;
+  static Clock::time_point stepped = now, heavy = now, light = now;
+  if (!REXCVAR_GET(gtav_auto_detail)) {
+    gtav::g_detail.store(1.0f, std::memory_order_relaxed);
+    return;
+  }
+  if (frame_ms >= 250) return;  // a load
+  frame += (frame_ms - frame) * 0.05;
+  work += (frame_ms - wait_ms - work) * 0.05;
+  const bool slow = cap > 0 && cap <= 30;
+  if (frame < (slow ? 34.5 : 26.3)) heavy = now;
+  if (work > (slow ? 26.0 : 21.0)) light = now;
+  const auto since = [&](Clock::time_point t) { return std::chrono::duration<double>(now - t).count(); };
+  const float was = gtav::g_detail.load(std::memory_order_relaxed);
+  float detail = was;
+  if (since(heavy) > 1.5 && since(stepped) > 1.0)
+    detail = std::max(0.0f, was - 0.1f);
+  else if (since(light) > 5.0 && since(stepped) > 3.0)
+    detail = std::min(1.0f, was + 0.1f);
+  if (detail == was) return;
+  stepped = now;
+  gtav::g_detail.store(detail, std::memory_order_relaxed);
 }
 
 // frame_cap "Auto". High: 55 and the short GPU budget. Low: the usual budget, and 55 still (or 30 doubled).
@@ -198,6 +247,13 @@ void BeforeGameLimiter(uint8_t* base) {
       const bool fast = cap <= 0 || cap > 30;
       Mode(0, !fast, fast);
     }
+    const int cap_now = g_cap_now.load(std::memory_order_relaxed);
+    Detail(now, cap_now ? cap_now : cap, frame_ms, wait_ms);
+  }
+  static Clock::time_point next_line = now;
+  if (now >= next_line) {
+    next_line = now + std::chrono::seconds(60);
+    REXLOG_INFO("[power] battery {:.3f} %, detail {:.1f}", Battery(), g_detail.load(std::memory_order_relaxed));
   }
   if (const int override_cap = g_cap_now.load(std::memory_order_relaxed)) cap = override_cap;
   const uint32_t want = cap > 0 && cap <= 30 ? 2 : 0;

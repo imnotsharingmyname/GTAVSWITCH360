@@ -1,11 +1,14 @@
 #include "gtav_density.h"
 
+#include "gtav_high_fps.h"
+
 #include "gtav_script_call.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/hook.h>
 
+#include <algorithm>
 #include <chrono>
 
 REXCVAR_DEFINE_INT32(gtav_density, 50, "GTAV",
@@ -28,6 +31,12 @@ REXCVAR_DEFINE_DOUBLE(gtav_shadow_cascade_scale, 1.0, "GTAV",
                       "Sun shadow reach: CASCADE_SHADOWS_SET_CASCADE_BOUNDS_SCALE every frame with this scale (1 = as "
                       "the game, off); set back to 1 for a cutscene");
 
+REXCVAR_DEFINE_INT32(gtav_auto_detail_density, 40, "GTAV",
+                     "gtav_auto_detail: the lowest gtav_density it goes to (a lower setting stays as it is)")
+    .range(10, 100);
+REXCVAR_DEFINE_DOUBLE(gtav_auto_detail_distance, 0.6, "GTAV",
+                      "gtav_auto_detail: the lowest draw distance and sun shadow reach it goes to");
+
 REX_EXTERN(sub_82CE6270);
 REX_EXTERN(sub_82CE6280);
 REX_EXTERN(sub_82D315C0);
@@ -43,10 +52,18 @@ REX_EXTERN(sub_82C78A68);
 
 namespace gtav {
 
+// Between the lightest detail and the player's own; a setting below the lightest stays.
+static double Eased(double player, double lightest) {
+  const double low = std::min(player, lightest);
+  return low + (player - low) * double(std::clamp(g_detail.load(std::memory_order_relaxed), 0.0f, 1.0f));
+}
+
 void ApplyDensity(PPCContext& ctx, uint8_t* base) {
-  const int32_t percent = REXCVAR_GET(gtav_density);
+  const int32_t player = REXCVAR_GET(gtav_density);
+  const int32_t percent = int32_t(Eased(player, REXCVAR_GET(gtav_auto_detail_density)) + 0.5);
   static int32_t logged = 100;
-  if (percent != logged) {
+  static uint32_t changes = 0;
+  if (percent != logged && ++changes <= 200) {
     logged = percent;
     REXLOG_INFO("[density] pedestrians and cars at {} %", percent);
   }
@@ -83,14 +100,16 @@ void ApplyAmbientTraffic(PPCContext& ctx, uint8_t* base) {
 
 void ApplyDrawDistance(PPCContext& ctx, uint8_t* base) {
   static float applied_cascade = 1.0f, logged_lod = 1.0f;
-  float lod = float(REXCVAR_GET(gtav_lod_scale));
-  float cascade = float(REXCVAR_GET(gtav_shadow_cascade_scale));
+  const double lightest = REXCVAR_GET(gtav_auto_detail_distance);
+  float lod = float(Eased(REXCVAR_GET(gtav_lod_scale), lightest));
+  float cascade = float(Eased(REXCVAR_GET(gtav_shadow_cascade_scale), lightest));
   if (lod == 1.0f && cascade == 1.0f && applied_cascade == 1.0f && logged_lod == 1.0f) return;
   if (script::Call(ctx, base, sub_82C78A68, {}) & 0xFF) {
     lod = 1.0f;
     cascade = 1.0f;
   }
-  if (lod != logged_lod || cascade != applied_cascade)
+  static uint32_t changes = 0;
+  if ((lod != logged_lod || cascade != applied_cascade) && ++changes <= 200)
     REXLOG_INFO("[draw-distance] LOD scale {}, cascade bounds scale {}", lod, cascade);
   logged_lod = lod;
   if (lod != 1.0f) script::Call(ctx, base, sub_82CF1528, {script::F(lod)});
