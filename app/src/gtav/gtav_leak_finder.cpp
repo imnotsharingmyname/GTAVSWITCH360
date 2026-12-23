@@ -32,7 +32,7 @@ void __real_free(void*);
 
 namespace {
 
-constexpr uint32_t kOneIn = 32, kBlocks = 1u << 17, kSites = 1u << 13, kDepth = 6;
+constexpr uint32_t kOneIn = 32, kBlocks = 1u << 17, kSites = 1u << 13, kDepth = 10;
 constexpr size_t kBig = 64 * 1024;
 constexpr uint32_t kSettleReports = 3;
 
