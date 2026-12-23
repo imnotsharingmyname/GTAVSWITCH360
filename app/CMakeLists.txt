@@ -259,6 +259,7 @@ set(RENUT_SOURCES
     src/game_menu.cpp  # blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R on the Switch, F8 on the PC)
     src/gamer_picture.cpp  # pokersmash-nx (2026-11-25): the gamer picture from a Switch user's icon (keys off here)
     src/shader_prep_screen.cpp  # S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
+    src/gtav/gtav_leak_finder.cpp  # empty without GTAV_LEAK_FINDER
     src/blur_small_alloc.cpp  # blur-nx (2026-11-17, #220; port 151): small C++ allocations per thread (Switch; 32 MB)
     # katamari-nx (2026-10-31): DLC packages in the "dlc" folder next to the NRO installed at start (reNut upstream's).
     src/renut_engine/dlc_install.cpp
@@ -315,6 +316,10 @@ else()
         src/profiler/nfsmw_perfil_pc.cpp)
 endif()
 
+option(GTAV_LEAK_FINDER "Log which code holds the heap (Switch, a diagnostic build)" OFF)
+if(GTAV_LEAK_FINDER)
+    add_compile_definitions(GTAV_LEAK_FINDER=1)
+endif()
 if(WIN32)
     add_executable(renut WIN32 ${RENUT_SOURCES})
 else()
@@ -1052,6 +1057,20 @@ if(REXGLUE_PLATFORM_SWITCH)
         target_link_options(renut PRIVATE ${_banjo_pgo})
         message(STATUS "banjo: PGO ${BANJO_PGO} (${_banjo_pgo_profile})")
     endif()
+endif()
+
+# The leak finder (src/gtav/gtav_leak_finder.cpp): a diagnostic build that logs which code holds the heap. It stays out
+# of LTO and of GCC's malloc built-ins, so --wrap reaches every call.
+if(GTAV_LEAK_FINDER)
+    if(NOT REXGLUE_PLATFORM_SWITCH)
+        message(FATAL_ERROR "GTAV_LEAK_FINDER is for the Switch build")
+    endif()
+    set_property(SOURCE src/gtav/gtav_leak_finder.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-lto -fno-builtin
+                 -fno-omit-frame-pointer -fno-optimize-sibling-calls)
+    set_property(SOURCE src/gtav/gtav_leak_finder.cpp PROPERTY SKIP_PRECOMPILE_HEADERS ON)
+    foreach(f malloc calloc realloc memalign aligned_alloc posix_memalign free)
+        target_link_options(renut PRIVATE "LINKER:--wrap=${f}")
+    endforeach()
 endif()
 
 # The app includes imgui.h and xxhash.h directly. An installed SDK package puts

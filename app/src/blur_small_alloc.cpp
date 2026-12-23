@@ -38,6 +38,13 @@ REXCVAR_DEFINE_INT32(blur_small_alloc_mb, 32, "Blur/Enhancements",
                      "free lists per thread instead of the system allocator's lock (0: off, the system allocator for all)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_INT32(gtav_region_loan_mb, 192, "GTA V",
+                     "Switch: while the heap has less room than this (MB), C++ allocations over the small-block arena's "
+                     "take the GPU region's free ranges, which the heap cannot have back (200-380 MB of them stood free "
+                     "at GTA V's out-of-memory crashes). 0: only once the heap has refused; -1: never")
+    .range(-1, 1024)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 // blur-nx (2026-11-23, the boot crash of 17:32:19: deko3d's dkMemBlockCreate aborted the process when nvservices refused
 // a block, as the title screen loaded; the 11-13 21:16 crash the same, in a race load): the SDK's wrappers of nvMapCreate
 // and the GPU mapping (sdk/src/ui/switch_perf.cpp, RexNvRetry) make a failed call again for up to this long, with waits
@@ -106,6 +113,8 @@ REXCVAR_DEFINE_INT32(blur_nv_stress_image, 0, "Blur/Debug",
 #include <thread>  // blur-nx (2026-11-23): blur_nv_stress_s
 #include <vector>
 
+#include "gtav/gtav_leak_finder.h"
+
 extern "C" {
 extern char *fake_heap_start, *fake_heap_end;
 }
@@ -118,6 +127,9 @@ char* g_break = nullptr;
 // sasrt-nx 1.0.1 (2026-11-24): the GPU region's free bottom back to newlib when a move would pass the heap's end
 // (app/thirdparty/plume/plume_deko3d.cpp; weak, so a build without plume's region links and simply fails as before).
 extern "C" __attribute__((weak)) uint64_t plume_region_give_back_for_sbrk(void);
+// The region's free ranges for operator new (plume_region_loan.h); weak likewise.
+extern "C" __attribute__((weak)) void* plume_region_loan_new(size_t size, bool urgent);
+extern "C" __attribute__((weak)) bool plume_region_loan_delete(void* p);
 
 // libsysbase's _sbrk_r with malloc's lock around it. The same moves: the break starts at libnx's fake_heap_start
 // (libsysbase falls back to the image's end, which libnx never leaves it to: __libnx_initheap sets the bounds before any
@@ -277,9 +289,46 @@ Cache::~Cache() {
   return true;
 }
 
+// gtav_region_loan_mb in bytes, set by Enable (-1 until then: static constructors allocate before the settings exist).
+std::atomic<int64_t> g_loan_below{-1};
+
+void* LoanNew(size_t n, bool urgent) {
+  const int64_t below = g_loan_below.load(std::memory_order_relaxed);
+  if (below < 0 || !plume_region_loan_new) return nullptr;
+  if (!urgent) {
+    // Two plain words another thread may be moving: a stale one only decides which of the two heaps answers.
+    const char* const end = __atomic_load_n(&fake_heap_end, __ATOMIC_RELAXED);
+    const char* const at = __atomic_load_n(&g_break, __ATOMIC_RELAXED);
+    if (!at || end - at >= below) return nullptr;
+  }
+  return plume_region_loan_new(n, urgent);
+}
+
+void* HeapNew(size_t n) {
+  void* p = LoanNew(n, false);
+#if defined(GTAV_LEAK_FINDER)
+  if (!p) p = gtav::leaks::RawMalloc(n ? n : 1);
+#else
+  if (!p) p = std::malloc(n ? n : 1);
+#endif
+  if (!p) p = LoanNew(n, true);
+  if (p) gtav::leaks::Note(p, n);
+  return p;
+}
+
+void HeapDelete(void* p) {
+  gtav::leaks::Forget(p);
+  if (plume_region_loan_delete && plume_region_loan_delete(p)) return;
+#if defined(GTAV_LEAK_FINDER)
+  gtav::leaks::RawFree(p);
+#else
+  std::free(p);
+#endif
+}
+
 void* SystemNew(size_t n) {
   for (;;) {
-    if (void* p = std::malloc(n ? n : 1)) return p;
+    if (void* p = HeapNew(n)) return p;
     std::new_handler h = std::get_new_handler();
     if (!h) throw std::bad_alloc();
     h();
@@ -394,6 +443,7 @@ void Enable() {
     // is missing; the nvstress1 boot of 2026-11-23 ended in std::terminate there).
     new std::thread([seconds, live, image] { NvStressMain(seconds, live, image); });
   }
+  g_loan_below.store(int64_t(REXCVAR_GET(gtav_region_loan_mb)) * (1 << 20), std::memory_order_relaxed);
   const int mb = REXCVAR_GET(blur_small_alloc_mb);
   if (mb <= 0 || g_begin.load(std::memory_order_acquire)) return;
   const size_t bytes = std::min(size_t(mb) << 20, kMaxArena);
@@ -489,29 +539,29 @@ void* operator new[](std::size_t n) {
 }
 void* operator new(std::size_t n, const std::nothrow_t&) noexcept {
   if (void* p = SmallNew(n)) return p;
-  return std::malloc(n ? n : 1);
+  return HeapNew(n);
 }
 void* operator new[](std::size_t n, const std::nothrow_t&) noexcept {
   if (void* p = SmallNew(n)) return p;
-  return std::malloc(n ? n : 1);
+  return HeapNew(n);
 }
 void operator delete(void* p) noexcept {
-  if (p && !SmallDelete(p)) std::free(p);
+  if (p && !SmallDelete(p)) HeapDelete(p);
 }
 void operator delete[](void* p) noexcept {
-  if (p && !SmallDelete(p)) std::free(p);
+  if (p && !SmallDelete(p)) HeapDelete(p);
 }
 void operator delete(void* p, std::size_t) noexcept {
-  if (p && !SmallDelete(p)) std::free(p);
+  if (p && !SmallDelete(p)) HeapDelete(p);
 }
 void operator delete[](void* p, std::size_t) noexcept {
-  if (p && !SmallDelete(p)) std::free(p);
+  if (p && !SmallDelete(p)) HeapDelete(p);
 }
 void operator delete(void* p, const std::nothrow_t&) noexcept {
-  if (p && !SmallDelete(p)) std::free(p);
+  if (p && !SmallDelete(p)) HeapDelete(p);
 }
 void operator delete[](void* p, const std::nothrow_t&) noexcept {
-  if (p && !SmallDelete(p)) std::free(p);
+  if (p && !SmallDelete(p)) HeapDelete(p);
 }
 
 #else

@@ -1274,6 +1274,8 @@ namespace plume {
     struct Deko3DGpuRegionInfo {
         bool on = false;
         uint64_t size = 0, used = 0, peak = 0, freeBytes = 0, largestFree = 0, givenBack = 0, refused = 0;
+        uint64_t lent = 0;  // of used: lent to operator new (plume_region_loan.h)
+        uint32_t lentRanges = 0;
         uint32_t freeRanges = 0, blocks = 0, growths = 0, givebacks = 0;
         // sasrt-nx 1.0.1 (2026-11-24): the free range at the region's bottom (what Deko3DRegionGiveBack can return to
         // newlib), and the region's growths and fallbacks refused for the CPU side's reserve (Deko3DSetRegionCpuReserve).

@@ -198,6 +198,7 @@ if(PLUME_PLATFORM_SWITCH)
             "${CMAKE_CURRENT_SOURCE_DIR}/plume_deko3d.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/plume_deko3d_commands.cpp")
         target_compile_definitions(plume PUBLIC PLUME_DEKO3D=1)
+        target_link_libraries(plume PRIVATE o1heap)  # plume_region_loan.h
         # blur-nx (2026-11-18, the map-load crashes): libnx's gpfifo kickoff ioctl wrapped, so nvservices' refusals
         # of a GPU submission are logged and the submission sent again in parts (plume_deko3d.cpp,
         # __wrap_nvioctlChannel_KickoffPb).

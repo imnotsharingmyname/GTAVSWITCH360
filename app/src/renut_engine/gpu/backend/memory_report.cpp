@@ -1,6 +1,7 @@
 /**
  * @file    gpu/backend/memory_report.cpp
  */
+#include "gtav/gtav_leak_finder.h"
 #include "renut_engine/gpu/backend/memory_report.h"
 
 #include <chrono>
@@ -179,9 +180,11 @@ void MaybeReportMemory() {
       // refusals (sasrt_region_cpu_reserve_mb)
       RGPU_INFO("Memory: GPU region {:.0f} MB at the heap's top: {} blocks {:.0f} MB (peak {:.0f}), {:.0f} MB free in {} "
                 "ranges (largest {:.0f} MB, {:.0f} MB at its bottom); grown {} times, {} times given back ({:.0f} MB), "
-                "{} blocks not placed in it, {} refused for the CPU side's reserve",
+                "{} blocks not placed in it, {} refused for the CPU side's reserve; {:.0f} MB in {} ranges lent to the "
+                "CPU side (gtav_region_loan_mb)",
                 Mb(r.size), r.blocks, Mb(r.used), Mb(r.peak), Mb(r.freeBytes), r.freeRanges, Mb(r.largestFree),
-                Mb(r.freeBottom), r.growths, r.givebacks, Mb(r.givenBack), r.refused, r.reserveRefused);
+                Mb(r.freeBottom), r.growths, r.givebacks, Mb(r.givenBack), r.refused, r.reserveRefused, Mb(r.lent),
+                r.lentRanges);
     // sasrt-nx (2026-11-11, sasrt_target_block_cache_mb)
     plume::Deko3DTargetCacheInfo c;
     plume::Deko3DTargetCacheFigures(c);
@@ -231,6 +234,7 @@ void MaybeReportMemory() {
             streams.index_ranges, Mb(readback), Mb(commands.recorded_bytes), commands.recorded,
             commands.live, Mb(commands.spare_bytes), commands.spare, Mb(ShaderCacheHostBytes()),
             pipelines.built, pipelines.prebuilt_unused, pipelines.listed, pipelines.waiting, pipelines.released);
+  gtav::leaks::Report();
 }
 
 } // namespace renut::gpu

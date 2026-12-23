@@ -4,6 +4,7 @@
 // deko3d 0.5.0 used here (and its bugs) are listed there with where they were found.
 //
 #include "plume_deko3d.h"
+#include "plume_region_loan.h"
 #include "plume_deko3d_region.h"  // banjo-nx (2026-10-28, h10): the GPU region's ranges
 
 #include <switch.h>
@@ -243,6 +244,30 @@ namespace plume {
         return g_region.giveBackBottomInPlace(kRegionStep, [](uintptr_t low) { return regionMoveHeapEnd(low, false); });
     }
 
+    // The region's free ranges lent to operator new while the heap is low (plume_region_loan.h; app/src/
+    // blur_small_alloc.cpp asks). The region's lock is only tried: its holder may be this thread (g_regionBlocks' nodes
+    // come from operator new). The GPU has let a free range go, and makeBlock zeroes and flushes one it takes again.
+    static constexpr uint64_t kLoanReserve = 48ull << 20;
+    struct RegionLender {
+        uintptr_t take(uint64_t bytes, bool urgent) const {
+            std::unique_lock<std::mutex> lock(g_regionMutex, std::try_to_lock);
+            if (!lock.owns_lock() || !g_regionOn || !g_region.high)
+                return 0;
+            return g_region.lend(bytes, kLoanReserve, urgent);
+        }
+        bool give(uintptr_t at, uint64_t bytes) const {
+            std::unique_lock<std::mutex> lock(g_regionMutex, std::try_to_lock);
+            if (!lock.owns_lock())
+                return false;
+            g_region.release(at, bytes, kRegionGiveBackAt, kRegionKeep, kRegionStep,
+                             [](uintptr_t low) { return regionMoveHeapEnd(low, false); });
+            return true;
+        }
+    };
+    static RegionLoan<RegionLender> g_regionLoan{RegionLender{}};
+    extern "C" void *plume_region_loan_new(size_t size, bool urgent) { return g_regionLoan.allocate(size, urgent); }
+    extern "C" bool plume_region_loan_delete(void *p) { return g_regionLoan.release(p); }
+
     static std::atomic<bool> g_imageBestFit{true};  // sasrt-nx (2026-11-09 night; port 58): Deko3DSetImageBestFit
     void Deko3DSetImageBestFit(bool on) { g_imageBestFit.store(on, std::memory_order_relaxed); }
     static std::atomic<bool> g_imageSpare{true};  // blur-nx (2026-11-18): Deko3DSetImageSpareChunk
@@ -254,6 +279,7 @@ namespace plume {
     }
 
     void Deko3DGpuRegionFigures(Deko3DGpuRegionInfo &out) {
+        g_regionLoan.figures(out.lent, out.lentRanges);  // before the region's lock: a loan holds its own, then tries it
         std::lock_guard<std::mutex> lock(g_regionMutex);
         out.on = g_regionOn;
         out.size = g_region.high - g_region.low;

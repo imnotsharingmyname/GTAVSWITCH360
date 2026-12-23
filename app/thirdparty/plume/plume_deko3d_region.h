@@ -4,16 +4,39 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <functional>
 #include <iterator>
 #include <map>
+#include <new>
 
 namespace plume {
+
+// The ranges' map nodes from malloc, not operator new: operator new may itself take a range (plume_region_loan.h).
+template <typename T>
+struct GpuRegionNodeAllocator {
+    using value_type = T;
+    GpuRegionNodeAllocator() = default;
+    template <typename U>
+    GpuRegionNodeAllocator(const GpuRegionNodeAllocator<U> &) {}
+    T *allocate(size_t n) {
+        if (void *p = std::malloc(n * sizeof(T)))
+            return static_cast<T *>(p);
+        throw std::bad_alloc();
+    }
+    void deallocate(T *p, size_t) { std::free(p); }
+    template <typename U>
+    bool operator==(const GpuRegionNodeAllocator<U> &) const { return true; }
+    template <typename U>
+    bool operator!=(const GpuRegionNodeAllocator<U> &) const { return false; }
+};
 
 struct GpuRegionRanges {
     // [low, high): the region, at the heap's top; low is newlib's end (fake_heap_end) while the region is in use.
     uintptr_t low = 0, high = 0;
     // Free ranges by address, adjacent ones merged.
-    std::map<uintptr_t, uint64_t> free;
+    std::map<uintptr_t, uint64_t, std::less<uintptr_t>, GpuRegionNodeAllocator<std::pair<const uintptr_t, uint64_t>>>
+        free;
     uint64_t used = 0, peak = 0, grown = 0, givenBack = 0;
     uint32_t growths = 0, givebacks = 0;
     // sasrt-nx (2026-11-09 night, Deko3DSetRegionBestFit): a block goes to the smallest free range it fits (the highest
@@ -172,6 +195,42 @@ struct GpuRegionRanges {
         givenBack += give;
         ++givebacks;
         return give;
+    }
+
+    // A range for the CPU side (plume_region_loan.h) out of what is free already; the region never grows for it. Unless
+    // urgent, 'reserve' bytes stay free and the largest range stays whole, for the next render target set.
+    uintptr_t lend(uint64_t size, uint64_t reserve, bool urgent) {
+        if (!urgent) {
+            const uint64_t largest = largestFree();
+            if (freeBytes() < size + reserve)
+                return 0;
+            bool other = false, spared = false;
+            for (const auto &r : free) {
+                if (r.second == largest && !spared)
+                    spared = true;
+                else if (r.second >= size)
+                    other = true;
+            }
+            if (!other)
+                return 0;
+        }
+        // The smallest range that fits, the bottom one included: alloc prefers a larger one above it.
+        auto pick = free.end();
+        for (auto it = free.begin(); it != free.end(); ++it)
+            if (it->second >= size && (pick == free.end() || it->second <= pick->second))
+                pick = it;
+        if (pick == free.end())
+            return 0;
+        const uintptr_t start = pick->first;
+        const uint64_t left = pick->second - size;
+        if (left)
+            pick->second = left;
+        else
+            free.erase(pick);
+        used += size;
+        if (used > peak)
+            peak = used;
+        return start + left;
     }
 
     uint64_t freeBytes() const {
