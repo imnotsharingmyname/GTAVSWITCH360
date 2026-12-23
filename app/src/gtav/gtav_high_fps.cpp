@@ -1,0 +1,218 @@
+// GTAVSWITCH360 (2026-12-23): real frame rates above the Xbox 360's 30.
+//
+// Three things held or broke them, all known from the old port (gtav/src/frame_limit.cpp, script_timer_fix.cpp):
+// - The game has a limiter of its own (sub_827B5878: N/60 s a frame, N = the int at 8391D9D4, 2 on the 360), so
+//   frame_cap alone never raised the rate. N = 0 while the cap is not 30.
+// - Script threads add int(time step * 1000) to TIMERA / TIMERB: short or slowed frames lose the fraction, and "WASTED"
+//   (time scale 0.05) stayed forever. The fraction is carried per thread.
+// - At 60 Hz pacing the vehicles accelerate about 50 % too fast; 29-55 and 65-120 fps drive like 30 (the old port's
+//   drive tests). SafeCap keeps every cap out of 56-64: "60" and "Off" run at 55.
+//
+// frame_cap "Auto": up to 55 real frames while the game can make clearly more than 30; else 30 with frame generation.
+// The console's session of 2026-12-23 had 13-20 ms of main thread work a frame in its lighter windows, held to 33.3 by
+// the limiter, and a median of 38.5 ms in the busy ones.
+
+#include "gtav_high_fps.h"
+
+#include <rex/cvar.h>
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/ppc.h>
+
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+REXCVAR_DEFINE_BOOL(gtav_vehicle_safe_cap, true, "GTAV",
+                    "Frame caps of 56 to 64, and no cap, run at 55: at 60 the game's vehicles accelerate about half as "
+                    "fast again as at 30");
+REXCVAR_DEFINE_BOOL(gtav_script_timer_carry, true, "GTAV",
+                    "Script timers keep the fraction of a millisecond that the game drops each frame (above 30 fps the "
+                    "WASTED screen never ended without it)");
+REXCVAR_DEFINE_INT32(gtav_high_fps_gpu_us, 17000, "GTAV",
+                     "Dynamic resolution's GPU budget in microseconds while the cap is above 30 (0: the usual one)")
+    .range(0, 40000);
+REXCVAR_DEFINE_INT32(gtav_auto_bench_s, 0, "GTAV",
+                     "Compare 30 fps with frame generation, 30 without it and up to 55 real, this many seconds each, "
+                     "twice, from gtav_auto_bench_start_s on; the results go to the log ([bench]). 0: off")
+    .range(0, 600);
+REXCVAR_DEFINE_INT32(gtav_auto_bench_start_s, 150, "GTAV", "Seconds after the start when the comparison begins")
+    .range(0, 7200);
+
+int BlurFrameCapNow();  // katamari_keys.cpp; -3: Auto
+
+namespace gtav {
+std::atomic<int> g_cap_now{0};
+std::atomic<bool> g_lsfg_hold_off{false};
+std::atomic<int> g_gpu_budget_us{0};
+}  // namespace gtav
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+constexpr uint32_t kFrameIntervalVblanks = 0x8391D9D4;
+constexpr int kHigh = 55;
+
+std::atomic<double> g_wait_ms{0};  // renutFrameLimit's, from the thread that presents
+double g_game_wait_ms = 0;         // the game's own limiter, on its main thread
+
+uint32_t Load32(const uint8_t* base, uint32_t a) {
+  const uint8_t* p = base + a;
+  return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+}
+void Store32(uint8_t* base, uint32_t a, uint32_t v) {
+  uint8_t* p = base + a;
+  p[0] = uint8_t(v >> 24), p[1] = uint8_t(v >> 16), p[2] = uint8_t(v >> 8), p[3] = uint8_t(v);
+}
+
+void Mode(int cap, bool lsfg) {
+  gtav::g_cap_now.store(cap, std::memory_order_relaxed);
+  gtav::g_lsfg_hold_off.store(!lsfg, std::memory_order_relaxed);
+  gtav::g_gpu_budget_us.store(cap > 30 ? REXCVAR_GET(gtav_high_fps_gpu_us) : 0, std::memory_order_relaxed);
+}
+
+struct Phase {
+  const char* name;
+  int cap;
+  bool lsfg;
+};
+constexpr Phase kPhases[] = {{"30 fps with frame generation", 30, true},
+                             {"30 fps", 30, false},
+                             {"up to 55 real fps", kHigh, false}};
+constexpr int kPhaseCount = int(std::size(kPhases)), kRounds = 2;
+
+void Report(int index, std::vector<float>& ms, double waited) {
+  if (ms.size() < 60) return;
+  double sum = 0;
+  for (float v : ms) sum += v;
+  std::sort(ms.begin(), ms.end());
+  const size_t n = ms.size(), low = std::max<size_t>(1, n / 100);
+  double slow = 0;
+  for (size_t i = n - low; i < n; ++i) slow += ms[i];
+  REXLOG_INFO("[bench] {} (round {}): {} real frames, mean {:.2f} ms = {:.2f} real fps, median {:.2f} ms, 1 % low {:.2f} "
+              "fps, longest {:.1f} ms; {:.2f} ms a frame in the limiter",
+              kPhases[index % kPhaseCount].name, index / kPhaseCount + 1, n, sum / double(n), 1000.0 * double(n) / sum,
+              ms[n / 2], 1000.0 * double(low) / slow, ms.back(), waited / double(n));
+}
+
+// True while the comparison runs.
+bool Bench(Clock::time_point now, double frame_ms, double wait_ms) {
+  static const int seconds = REXCVAR_GET(gtav_auto_bench_s);
+  if (seconds <= 0) return false;
+  static const Clock::time_point start = now + std::chrono::seconds(REXCVAR_GET(gtav_auto_bench_start_s));
+  static int index = -1;
+  static std::vector<float> ms;
+  static double waited = 0;
+  if (now < start || index >= kPhaseCount * kRounds) return false;
+  const double at = std::chrono::duration<double>(now - start).count();
+  const int want = int(at / seconds);
+  if (want != index) {
+    if (index >= 0) Report(index, ms, waited);
+    index = want;
+    ms.clear();
+    ms.reserve(size_t(seconds) * 64);
+    waited = 0;
+    if (index >= kPhaseCount * kRounds) {
+      REXLOG_INFO("[bench] finished");
+      Mode(0, true);
+      return false;
+    }
+    const Phase& p = kPhases[index % kPhaseCount];
+    REXLOG_INFO("[bench] {} (round {}) starts", p.name, index / kPhaseCount + 1);
+    Mode(p.cap, p.lsfg);
+  } else if (at - double(want) * seconds > 3.0) {  // the first seconds settle the resolution
+    ms.push_back(float(frame_ms));
+    waited += wait_ms;
+  }
+  return true;
+}
+
+// frame_cap "Auto". High: 55 without frame generation; low: 30 with it.
+void Auto(Clock::time_point now, double frame_ms, double wait_ms) {
+  static bool high = false;
+  static double frame = 33.3, work = 33.3;
+  static Clock::time_point changed = now, holds = now;
+  static double pause = 10;  // doubled when 55 did not last, so a scene at the edge does not switch back and forth
+  if (frame_ms < 250) {  // not over loads
+    frame += (frame_ms - frame) * 0.04;
+    work += (frame_ms - wait_ms - work) * 0.04;
+  }
+  // Up when a frame's work would give 42 fps or more, down below 33 real fps; each held for a while first.
+  const bool wants_change = high ? frame > 30.3 : work < 23.8;
+  if (!wants_change) holds = now;
+  const double held = std::chrono::duration<double>(now - holds).count();
+  const double since = std::chrono::duration<double>(now - changed).count();
+  if (wants_change && held > (high ? 2.0 : 4.0) && since > (high ? 3.0 : pause)) {
+    if (high)
+      pause = since < 20.0 ? std::min(pause * 2, 160.0) : 10.0;
+    high = !high;
+    changed = holds = now;
+    static uint32_t changes = 0;
+    if (++changes <= 200)
+      REXLOG_INFO("[auto fps] {} (a frame {:.1f} ms, its work {:.1f} ms)",
+                  high ? "up to 55 real fps, frame generation off" : "30 fps with frame generation", frame, work);
+  }
+  Mode(high ? kHigh : 30, !high);
+}
+
+}  // namespace
+
+namespace gtav {
+
+int SafeCap(int fps) {
+  static const bool on = REXCVAR_GET(gtav_vehicle_safe_cap);
+  return on && (fps <= 0 || (fps > kHigh && fps < 65)) ? kHigh : fps;
+}
+
+void NoteLimiterWait(double ms) { g_wait_ms.fetch_add(ms, std::memory_order_relaxed); }
+void NoteGameLimiter(double ms) { g_game_wait_ms += ms; }
+
+void BeforeGameLimiter(uint8_t* base) {
+  static Clock::time_point last = Clock::now();
+  const Clock::time_point now = Clock::now();
+  const double frame_ms = std::chrono::duration<double, std::milli>(now - last).count();
+  last = now;
+  // The two limiters wait side by side: the longer one is what the frame could be shorter by.
+  const double wait_ms = std::max(g_wait_ms.exchange(0, std::memory_order_relaxed), g_game_wait_ms);
+  g_game_wait_ms = 0;
+  int cap = BlurFrameCapNow();
+  if (!Bench(now, frame_ms, wait_ms)) {
+    if (cap == -3) {
+      Auto(now, frame_ms, wait_ms);
+    } else {
+      Mode(0, cap > 0 && cap <= 30);
+      if (cap <= 0 || cap > 30) g_gpu_budget_us.store(REXCVAR_GET(gtav_high_fps_gpu_us), std::memory_order_relaxed);
+    }
+  }
+  if (const int override_cap = g_cap_now.load(std::memory_order_relaxed)) cap = override_cap;
+  const uint32_t want = cap > 0 && cap <= 30 ? 2 : 0;
+  if (Load32(base, kFrameIntervalVblanks) != want) Store32(base, kFrameIntervalVblanks, want);
+}
+
+}  // namespace gtav
+
+// scrThread's per-frame update (see the top). Every script thread runs on the one script update thread.
+REX_EXTERN(__imp__sub_835243F0);
+REX_HOOK_RAW(sub_835243F0) {
+  constexpr uint32_t kTimeStep = 0x839C7844, kFlagA = 0x83DDD629, kFlagB = 0x839C784C;
+  const uint32_t thread = ctx.r3.u32;
+  static const bool on = REXCVAR_GET(gtav_script_timer_carry);
+  if (on && thread >= 0x10000 && (base[kFlagA] == 0 || base[kFlagB] != 0)) {
+    const float ms = std::bit_cast<float>(Load32(base, kTimeStep)) * 1000.0f;  // the game's own product
+    if (ms > 0.0f && ms < 1000.0f) {
+      static std::unordered_map<uint32_t, float> carries;
+      float& carry = carries[thread];
+      carry += ms - std::trunc(ms);
+      if (carry >= 1.0f) {
+        carry -= 1.0f;
+        Store32(base, thread + 28, Load32(base, thread + 28) + 1);
+        Store32(base, thread + 32, Load32(base, thread + 32) + 1);
+      }
+    }
+  }
+  __imp__sub_835243F0(ctx, base);
+}

@@ -7,6 +7,7 @@
 // a swap image of its own and presented before the real one. Everything here is a queue operation of the thread that
 // owns the queue at the present (the command stage after its submit, or the render thread): no other thread uses it.
 #include "renut_engine/gpu/backend/lsfg_present.h"
+#include "gtav/gtav_high_fps.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 
 #include <plume_deko3d.h>
@@ -77,6 +78,8 @@ REXCVAR_DEFINE_STRING(gtav_lsfg_folder, "sdmc:/config/lsfg", "GTAV/FrameGen",
                       "LSFG's shared folder: its shader cache is read from <folder>/Cache/Deko3D/Performance and /Quality "
                       "first, then from sdmc:/switch/gtav-nx/lsfg/Cache. \"\": the port's own folder only")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(gtav_lsfg_cached_commands, true, "GTAV/FrameGen",
+                    "LSFG's commands are recorded once per phase of its cycle and called after that; false: every frame");
 REXCVAR_DEFINE_INT32(gtav_lsfg_max_height, 720, "GTAV/FrameGen",
                      "The generator works at the output size up to this many lines (docked 1080p: 1280x720, blitted)")
     .range(360, 1080);
@@ -389,7 +392,43 @@ class FrameGen {
   bool Ready() const { return frames_since_reset_ > schedule_.warmup_frames; }
 
   // The real frame is in Input(): every dispatch of the chain for this phase; true once the generated frames are valid.
+  // GTAVSWITCH360 (2026-12-23): the chain's commands depend only on the phase, so each phase is recorded once and called
+  // after that (100 dispatches with their bindings and barriers a frame before).
   bool RecordInput(DkCmdBuf cmd) {
+    if (REXCVAR_GET(gtav_lsfg_cached_commands)) {
+      if (lists_.empty()) {
+        lists_.assign(schedule_.cycle, 0);
+        list_memory_ = std::make_unique<Block>(device_, schedule_.cycle * kListSize,
+                                               DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
+        DkCmdBufMaker m;
+        dkCmdBufMakerDefaults(&m, device_);
+        list_cmd_ = dkCmdBufCreate(&m);
+      }
+      if (!lists_[phase_]) {
+        dkCmdBufAddMemory(list_cmd_, list_memory_->block, phase_ * kListSize, kListSize);
+        RecordChain(list_cmd_);
+        lists_[phase_] = dkCmdBufFinishList(list_cmd_);
+      }
+      dkCmdBufCallList(cmd, lists_[phase_]);
+    } else {
+      RecordChain(cmd);
+    }
+    phase_ = (phase_ + 1) % schedule_.cycle;
+    ++frames_since_reset_;
+    return Ready();
+  }
+  ~FrameGen() {
+    if (list_cmd_)
+      dkCmdBufDestroy(list_cmd_);
+  }
+
+ private:
+  static constexpr uint32_t kListSize = 64 * 1024;  // a phase's GPU commands (its bindings live in deko3d's own memory)
+  std::unique_ptr<Block> list_memory_;
+  DkCmdBuf list_cmd_ = nullptr;
+  std::vector<DkCmdList> lists_;
+
+  void RecordChain(DkCmdBuf cmd) {
     dkCmdBufBindImageDescriptorSet(cmd, image_set_->gpu(), image_descriptors_);
     dkCmdBufBindSamplerDescriptorSet(cmd, sampler_set_->gpu(), backend::sampler_descriptor_count);
     dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
@@ -399,12 +438,8 @@ class FrameGen {
     for (uint32_t d = 0; d < cache_.graph.dispatches.size(); ++d)
       Record(cmd, d);
     dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
-    phase_ = (phase_ + 1) % schedule_.cycle;
-    ++frames_since_reset_;
-    return Ready();
   }
 
- private:
   DkDevice device_;
   uint32_t w_, h_;
   graph::Config config_;
@@ -694,7 +729,7 @@ uint32_t Planned(bool, uint32_t swap_images) {
     REXLOG_INFO("[lsfg] mode {}, {} swap images", mode, swap_images);
   }
   static const bool low_latency = REXCVAR_GET(gtav_lsfg_low_latency);
-  if (mode <= 0 || blur::g_prototype_game_menu_open.load(std::memory_order_relaxed)) {
+  if (mode <= 0 || gtav::g_lsfg_hold_off.load(std::memory_order_relaxed) || blur::g_prototype_game_menu_open.load(std::memory_order_relaxed)) {
     g_prototype_lsfg_hold_fps.store(0, std::memory_order_relaxed);
     return 0;
   }
@@ -790,8 +825,8 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real) {
   // The real interval (colosia's: an average of the last ones, at most 100 ms each); a gap starts the chain again.
   const uint64_t now = NowNs();
   if (st.last_ns) {
-    const double d = std::min(100e6, double(now - st.last_ns));
-    if (d >= 250e6 && st.gen)
+    const double gap = double(now - st.last_ns), d = std::min(100e6, gap);
+    if (gap >= 250e6 && st.gen)  // (2026-12-23: compared the capped value, so a gap never started it again)
       st.gen->Reset();
     st.real_ema_ns = st.real_ema_ns > 0 ? st.real_ema_ns * 0.85 + d * 0.15 : d;
   }

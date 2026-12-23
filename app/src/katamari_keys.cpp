@@ -14,6 +14,7 @@
 #include <string>
 #include <thread>
 
+#include "gtav/gtav_high_fps.h"
 #include "profiler/profiler.h"
 #include "renut_engine/display_sync.h"
 
@@ -62,11 +63,14 @@ void renutSetPresentationInterval(uint32_t interval) {
                 fps ? std::to_string(fps) + " frames a second" : std::string("as \"Off\" (the display's refresh)"));
 }
 namespace {
-// frame_cap's value as frames a second; -1 for "Game" (the game's interval, read at each frame).
+// frame_cap's value as frames a second; -1 for "Game" (the game's interval, read at each frame), -3 for "Auto"
+// (GTAVSWITCH360, gtav/gtav_high_fps.cpp).
 int FrameCapSetting() {
   const std::string &v = REXCVAR_GET(frame_cap);
   if (v == "Game" || v == "game")
     return -1;
+  if (v == "Auto" || v == "auto")
+    return -3;
   return v.empty() || v == "Off" ? 0 : std::atoi(v.c_str());
 }
 }  // namespace
@@ -84,13 +88,15 @@ std::atomic<int> g_prototype_lsfg_hold_fps{0};
 #endif
 // pgr3-nx (2026-12-01): -2 is "Game" (the game's presentation interval).
 void BlurSetFrameCapLive(int fps) {
-  g_frame_cap_live.store(fps == -2 ? -2 : fps < 0 ? 0 : fps, std::memory_order_relaxed);
+  g_frame_cap_live.store(fps == -2 || fps == -3 ? fps : fps < 0 ? 0 : fps, std::memory_order_relaxed);
 }
 int BlurFrameCapNow() {
   const int live = g_frame_cap_live.load(std::memory_order_relaxed);
   if (live >= 0)
     return live;
-  const int setting = live == -2 ? -1 : FrameCapSetting();
+  const int setting = live == -2 ? -1 : live == -3 ? -3 : FrameCapSetting();
+  if (setting == -3)
+    return -3;
   return setting < 0 ? g_game_interval_fps.load(std::memory_order_relaxed) : setting;
 }
 
@@ -101,6 +107,11 @@ void renutFrameLimit() {
   int fps = live >= 0 ? live
             : (live == -2 || configured < 0) ? g_game_interval_fps.load(std::memory_order_relaxed)  // "Game"
                                              : configured;
+  if (live == -3 || (live == -1 && configured == -3))
+    fps = 30;  // Auto, until its first frame
+  if (const int now_cap = gtav::g_cap_now.load(std::memory_order_relaxed))
+    fps = now_cap;
+  fps = gtav::SafeCap(fps);
 #if defined(GTAV_LSFG)
   // GTAVSWITCH360 (2026-12-15, blacklight_reswitch's prototype_keys.cpp): LSFG's 25 x2 / 20 x2 hold the game at that
   // rate at most (a lower player cap stays); lsfg_present.cpp's Planned sets it each frame, 0 otherwise.
@@ -138,7 +149,8 @@ void renutFrameLimit() {
     }
   };
   bool anchored = false;
-  uint64_t release = banjo::display_sync::NextRelease(
+  // A cap that is not a whole number of refreshes (55) keeps its own timer: the grid would make it 60.
+  uint64_t release = fps > 30 && 60 % fps ? 0 : banjo::display_sync::NextRelease(
       uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count()), previous_release,
       uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(frame).count()), &anchored);
   if (release && hold)
@@ -156,7 +168,9 @@ void renutFrameLimit() {
     else
       wait_until(next);
   }
-  banjo::profiler::RecordLimiterWait(std::chrono::duration<double, std::milli>(clock::now() - wait_start).count());
+  const double waited_ms = std::chrono::duration<double, std::milli>(clock::now() - wait_start).count();
+  gtav::NoteLimiterWait(waited_ms);
+  banjo::profiler::RecordLimiterWait(waited_ms);
 }
 
 // banjo-nx's PM4 renderer's D3D-level fast paths (me/banjo_d3d_clear.h, me/banjo_d3d_native.h, defined there because

@@ -471,7 +471,7 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   add(T_LANGUAGE, "language", true, languages, 0, Tr(H_LANGUAGE));
   // pgr3-nx (2026-12-01): "Game" first, the default: the game's own presentation interval (katamari_keys.cpp).
   add(T_FRAMERATE, "frame_cap", false,
-      {Q("Game", "Game"), Q("30 fps", "30"), Q("60 fps", "60"), Q(Tr(C_OFF), "Off")}, 0, Tr(H_FRAMERATE));
+      {Q("Game", "Game"), Q("Auto", "Auto"), Q("30 fps", "30"), Q("55 fps", "55"), Q(Tr(C_OFF), "Off")}, 0, Tr(H_FRAMERATE));
   add(T_HANDHELD, "banjo_renut_render_height_handheld", false,
       {C("960x540", "540", "540"), C("1024x576", "576", "576"), C("1088x612", "612", "612"),
        C("1152x648", "648", "648"), C("1216x684", "684", "684"), C("1280x720", "720", "720")},
@@ -632,7 +632,7 @@ int FindChoice(const Setting& s, const std::string& raw) {
 std::string CurrentRaw(const Setting& s) {
   if (s.key == "frame_cap") {
     const int fps = BlurFrameCapNow();
-    return fps <= 0 ? "Off" : std::to_string(fps);
+    return fps == -3 ? "Auto" : fps <= 0 ? "Off" : std::to_string(fps);
   }
   return rex::cvar::GetFlagByName(s.key);
 }
@@ -925,7 +925,7 @@ void GameMenuDialog::Apply(Setting& s) {
     return;  // read at start: written for the next one
   const Choice& c = s.choices[size_t(s.value)];
   if (s.key == "frame_cap") {
-    BlurSetFrameCapLive(c.raw == "Off" ? 0 : c.raw == "Game" ? -2 : std::atoi(c.raw.c_str()));  // pgr3-nx: -2 "Game"
+    BlurSetFrameCapLive(c.raw == "Off" ? 0 : c.raw == "Game" ? -2 : c.raw == "Auto" ? -3 : std::atoi(c.raw.c_str()));  // pgr3-nx: -2 "Game"
     return;
   }
   if (s.key == "menu_font") {  // the atlas made again before the next frame, with this font

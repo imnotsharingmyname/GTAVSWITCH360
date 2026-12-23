@@ -109,6 +109,8 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
 // depth resolve into a texture of the same size draws only the union of the last two boxes (shadow maps). NOT exact: a
 // depth write outside the tracked paths, or a write to the resolve texture by another path, is missed. asura-nx sets it
 // true; off here (docs/off-by-default.md section 2).
+REXCVAR_DEFINE_BOOL(gtav_camera_probe, false, "GTAV",
+                    "Log c0-c15 of a few large draws once a minute (what FSR 4 needs to know about the camera)");
 REXCVAR_DEFINE_BOOL(asura_shadow_dirty_rect, false, "Banjo/Renut",
                     "Scissor shadow depth clear and float-only resolve to the dirty drawn region when cleared to 1.0 "
                     "(asura-nx; not exact). false: as before. Read at start")
@@ -24246,6 +24248,32 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
 #else
   constexpr bool pushed = false;
 #endif
+  // GTAVSWITCH360 (2026-12-23): FSR 4 needs the camera's matrices (jitter, motion vectors from depth). RAGE's vertex
+  // shaders are believed to have world, world-view, world-view-projection and the inverse view in c0-c15: this logs them
+  // for a few large draws now and then, so a session shows whether that holds. Costs one compare a draw.
+  static const bool camera_probe = REXCVAR_GET(gtav_camera_probe);
+  if (camera_probe && ps && targets.depth && call.count > 600) [[unlikely]] {
+    static uint64_t next = 0;
+    static uint32_t left = 0, lines = 0;
+    static uint32_t every = 0;
+    if (lines < 240 && ++every % 64 == 0) {
+      const uint64_t now = uint64_t(std::chrono::steady_clock::now().time_since_epoch().count());
+      if (now >= next)
+        next = now + 60000000000ull, left = 8;
+      if (left) {
+        --left, ++lines;
+        std::string text;
+        for (u32 r = 0; r < 16; ++r) {
+          const u8 *p = vs_constants.Register(r);
+          for (int i = 0; i < 4; ++i) {
+            const uint32_t bits = uint32_t(p[i * 4]) << 24 | uint32_t(p[i * 4 + 1]) << 16 | uint32_t(p[i * 4 + 2]) << 8 | p[i * 4 + 3];
+            text += fmt::format("{}{:.5g}", i ? " " : r % 4 ? " / " : " | ", std::bit_cast<float>(bits));
+          }
+        }
+        REXLOG_INFO("[camera probe] {} vertices, viewport {}x{}:{}", call.count, viewport.viewport.width, viewport.viewport.height, text);
+      }
+    }
+  }
   UploadAllocation vs_alloc, ps_alloc;
   if (pushed) {
 #if defined(PLUME_DEKO3D)

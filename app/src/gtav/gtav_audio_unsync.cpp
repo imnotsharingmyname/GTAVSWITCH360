@@ -1,4 +1,7 @@
 #include "gtav_gyro.h"
+#include "gtav_high_fps.h"
+
+#include <chrono>
 #include "gtav_thread_roles.h"
 #include "menu/game_menu.h"
 
@@ -23,8 +26,11 @@ REX_HOOK_RAW(sub_827B5878) {
   if (REXCVAR_GET(gtav_audio_unsync_at_30)) base[kAudioSyncTimedOut] = 1;
   gtav::menu::SyncPreferences(base);
   gtav::TickThreadRoles();
+  gtav::BeforeGameLimiter(base);
+  const auto limiter_start = std::chrono::steady_clock::now();
 #if REX_PLATFORM_SWITCH
   gtav::UpdateGyroPause(base);
 #endif
   __imp__sub_827B5878(ctx, base);
+  gtav::NoteGameLimiter(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - limiter_start).count());
 }

@@ -19,7 +19,7 @@ pace = []
 for l in lines:
     m = re.search(r'frame pacing.*?: (\d+) game frames, mean ([\d.]+) ms.*?1 % low ([\d.]+).*?render thread busy: mean ([\d.]+)'
                   r'.*?GPU: mean ([\d.]+)', l)
-    if m and float(m[2]) > 25:  # menus and loading left out
+    if m and float(m[2]) > 15:  # menus and loading left out
         pace.append([float(x) for x in m.groups()])
 if pace:
     n = sum(p[0] for p in pace)
@@ -61,3 +61,10 @@ if os.path.exists(path):
 if cost:
     print(f'CPU, all cores: {sum(cost) / len(cost):.0f} ms a frame, lowest window {min(cost):.0f} (60 fps leaves 66.7 on four cores)')
 print('clocks seen:', '; '.join(sorted(clocks)) or 'none')
+
+for l in lines:  # gtav_high_fps.cpp: the comparison inside the session, and Auto's changes
+    if '[bench]' in l and 'starts' not in l:
+        print(l[l.index('[bench]'):])
+auto = [l for l in lines if '[auto fps]' in l]
+if auto:
+    print(f'Auto changed the frame rate {len(auto)} times')

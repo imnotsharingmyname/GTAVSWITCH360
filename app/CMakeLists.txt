@@ -237,6 +237,7 @@ set(RENUT_SOURCES
     src/gtav/gtav_audio_diag.cpp
     src/gtav/gtav_audio_dsp.cpp
     src/gtav/gtav_audio_unsync.cpp
+    src/gtav/gtav_high_fps.cpp
     src/gtav/gtav_bench.cpp
     src/gtav/gtav_cheat_menu.cpp
     src/gtav/gtav_cheats.cpp
@@ -1004,6 +1005,22 @@ if(REXGLUE_PLATFORM_SWITCH)
         message(STATUS "banjo: Switch LTO (${BANJO_SWITCH_LTO_JOBS} jobs)")
     endif()
     get_filename_component(_banjo_pgo_dir "${_banjo_pgo_profile}" ABSOLUTE)
+    # GTAVSWITCH360 (2026-12-23): objects of sources outside their target's folder have the checkout's absolute path in
+    # their name, and so has their profile: 65 files (the kernel calls among them) were compiled without theirs in any
+    # other checkout, silently (-Wno-missing-profile). Links with this checkout's path, in the build folder.
+    if(BANJO_PGO STREQUAL "use")
+        get_filename_component(_banjo_root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+        string(REPLACE "/" "#" _banjo_root "${_banjo_root}")
+        file(REMOVE_RECURSE "${CMAKE_BINARY_DIR}/pgo-here")
+        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/pgo-here")
+        file(GLOB _banjo_gcda "${_banjo_pgo_dir}/*.gcda")
+        foreach(_from ${_banjo_gcda})
+            get_filename_component(_name "${_from}" NAME)
+            string(REGEX REPLACE "#Users#lolrd#work#gtav#port#" "${_banjo_root}#" _name "${_name}")
+            file(CREATE_LINK "${_from}" "${CMAKE_BINARY_DIR}/pgo-here/${_name}" SYMBOLIC)
+        endforeach()
+        set(_banjo_pgo_dir "${CMAKE_BINARY_DIR}/pgo-here")
+    endif()
     file(TO_NATIVE_PATH "${_banjo_pgo_dir}" _banjo_pgo_dir)
     file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}" _banjo_pgo_prefix)
     if(BANJO_PGO STREQUAL "generate")

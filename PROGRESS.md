@@ -4,6 +4,26 @@ Measured on one Switch Lite (Atmosphère, emuMMC; sys-clk at CPU 1785 MHz, GPU 9
 title), handheld, launched from the HOME menu icon. Figures come from the game's own log (`log_level = "info"`,
 10-second windows). Nothing below is an estimate.
 
+
+## 2026-12-23: real frame rates above 30, frame generation, profile data (none of it has run on a console yet)
+
+- `frame_cap`: numbers above 30 now work (the game's own limiter held every setting to 30). "Auto" (new): up to 55 real
+  fps without frame generation where the game can, else 30 with it. 56-64 and "Off" run at 55: at 60 the vehicles
+  accelerate about 50 % too fast (`gtav_vehicle_safe_cap`). `app/src/gtav/gtav_high_fps.cpp`.
+- Script timers keep the fraction of a millisecond (`gtav_script_timer_carry`), as in the old port. The hook needs its
+  caller to go through `sub_835243F0`: run `tools/post_codegen.py`; `tools/hook_bypass_check.py` must say 0 bypassed.
+- `gtav_auto_bench_s` / `gtav_auto_bench_start_s`: compares 30 + frame generation, 30 and 55 within one session; the
+  `[bench]` lines, also printed by `tools/session_report.py`.
+- Frame generation records its commands once per phase (`gtav_lsfg_cached_commands`), and starts again after a gap in the
+  frames (the check compared a capped value, so it never did).
+- 65 files (the kernel calls among them) were compiled without their profile in any checkout but the original one: the
+  build now maps the names (`app/CMakeLists.txt`, `pgo-here`).
+- The lost command memory in deko3d (about 28 MB a minute): fixed and present in the linked program; a long session has
+  yet to confirm it.
+- FSR 4: `docs/fsr4-in-gtav.md`.
+- Hot functions by the profile's counts: the first is 1.8 % and the first 40 together 17 %, so no few functions can be
+  rewritten for a large gain; the sampled profile of the next session (`switch_profile_window_s`) will show waits too.
+
 ## Done
 
 | Milestone | State |

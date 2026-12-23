@@ -9,6 +9,7 @@
 #include <rex/cvar.h>
 #include <rex/types.h>
 
+#include "gtav/gtav_high_fps.h"
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/guest/widescreen.h"
 #include "renut_engine/gpu/render/format.h"
@@ -364,6 +365,8 @@ double DynamicUpSeconds() {
 double DynamicGpuMs() {
   static const double set = double(REXCVAR_GET(banjo_renut_dynamic_gpu_ms));
   static const double v = set < 10.0 ? 10.0 : set > 200.0 ? 200.0 : set;
+  if (const int us = gtav::g_gpu_budget_us.load(std::memory_order_relaxed))  // above 30 fps (gtav_high_fps.cpp)
+    return double(us) / 1000.0;
   return v;
 }
 int32_t DynamicTestSeconds() {
