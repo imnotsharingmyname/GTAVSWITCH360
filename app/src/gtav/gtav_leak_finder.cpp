@@ -237,9 +237,7 @@ void* __wrap_aligned_alloc(size_t align, size_t n) {
   return p;
 }
 int __wrap_posix_memalign(void** out, size_t align, size_t n) {
-  const int r = __real_posix_memalign(out, align, n);
-  if (r == 0) NoteIn(*out, n);
-  return r;
+  return __real_posix_memalign(out, align, n);  // newlib's calls memalign, which is wrapped: noted there, once
 }
 void __wrap_free(void* p) {
   ForgetIn(p);

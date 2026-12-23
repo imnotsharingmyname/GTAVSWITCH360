@@ -234,6 +234,18 @@ if(PLUME_PLATFORM_SWITCH)
             # and guard bytes after every memory block, checked at each submission (plume_deko3d.cpp makeBlock)
             target_compile_definitions(plume PRIVATE PLUME_DEKO3D_GUARDS=1)
         else()
+            # GTAVSWITCH360 (2026-12-23): deko3d 0.5.0's dk_cmdbuf.cpp with the leak in CmdBuf::clear fixed. It defines all
+            # that the library's own dk_cmdbuf.o does and comes first, so the linker never takes that one.
+            set(plume_deko3d_dir "${CMAKE_CURRENT_SOURCE_DIR}/../deko3d")
+            add_library(deko3d_fixed OBJECT "${plume_deko3d_dir}/source/dk_cmdbuf.cpp")
+            target_include_directories(deko3d_fixed BEFORE PRIVATE "${plume_deko3d_dir}/include" "${plume_deko3d_dir}/source"
+                                       "${PLUME_SWITCH_DEVKITPRO}/libnx/include")
+            target_compile_definitions(deko3d_fixed PRIVATE __SWITCH__ __DK_INTERNAL__ NDEBUG=1)
+            target_compile_options(deko3d_fixed PRIVATE -w -O2 -ffunction-sections -fdata-sections -mtp=soft
+                                   -ftls-model=local-exec -fno-lto -fno-rtti -fno-exceptions)
+            set_target_properties(deko3d_fixed PROPERTIES CXX_STANDARD 17 CXX_EXTENSIONS ON INTERPROCEDURAL_OPTIMIZATION OFF)
+            target_link_libraries(plume PUBLIC "$<TARGET_OBJECTS:deko3d_fixed>")
+            add_dependencies(plume deko3d_fixed)
             set(plume_deko3d_lib "${PLUME_SWITCH_DEVKITPRO}/libnx/lib/libdeko3d.a")
         endif()
         target_link_libraries(plume PUBLIC "${plume_uam_local}" "${plume_deko3d_lib}" nx)

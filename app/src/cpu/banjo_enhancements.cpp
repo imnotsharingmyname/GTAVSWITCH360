@@ -231,6 +231,14 @@ REXCVAR_DEFINE_BOOL(switch_profile_stacks, false, "Banjo/Enhancements",
 REXCVAR_DEFINE_INT32(switch_profile_stacks_ms, 1, "Banjo/Enhancements",
                      "Switch: the SDK sampler's interval in milliseconds (1-100; each sample pauses one game thread)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// GTAVSWITCH360 (2026-12-23): read by name by the SDK's sampler too.
+REXCVAR_DEFINE_INT32(switch_profile_window_start_s, 480, "Banjo/Enhancements",
+                     "Switch: with switch_profile_window_s, when the sampling window starts, in seconds after the launch")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(switch_profile_window_s, 0, "Banjo/Enhancements",
+                     "Switch: the SDK sampler runs for this many seconds of the session only (0: no window; "
+                     "switch_profile_stacks samples all of it)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // ssasr-nx (2026-11-27, loads batch M1: L30 with L28, L48, L78): read by name by the SDK's sampler too.
 REXCVAR_DEFINE_BOOL(switch_profile_addresses, false, "Banjo/Enhancements",
                     "Switch: with switch_profile_stacks, each sample at a load or store also records the address it "

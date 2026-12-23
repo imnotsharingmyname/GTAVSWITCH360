@@ -1480,6 +1480,22 @@ void ProfilerMain(void*) {
     if (ms >= 1 && ms <= 100) sample_interval_ns = u64(ms) * 1000000ULL;
   }
 
+  // GTAVSWITCH360 (2026-12-23): sampling for a part of the session only (switch_profile_window_start_s and
+  // switch_profile_window_s, both in seconds; a length of 0: none), so that one session gives the frame rate without the
+  // sampler and then a CPU profile. switch_profile_stacks samples the whole session, as before.
+  u64 window_first = 0, window_last = 0;
+  if (!sample_stacks) {
+    const std::string at = rex::cvar::GetFlagByName("switch_profile_window_start_s");
+    const std::string length = rex::cvar::GetFlagByName("switch_profile_window_s");
+    const long at_s = at.empty() ? 0 : std::strtol(at.c_str(), nullptr, 10);
+    const long length_s = length.empty() ? 0 : std::strtol(length.c_str(), nullptr, 10);
+    if (at_s >= 0 && length_s > 0) {
+      window_first = start + u64(at_s) * tick_freq;
+      window_last = window_first + u64(length_s) * tick_freq;
+    }
+  }
+  const bool whole_session = sample_stacks;
+
   u64 counters_last[kCounterCount]{};
   for (unsigned i = 0; i < kCounterCount; ++i) {
     counters_last[i] = CounterRead(i);
@@ -1522,6 +1538,10 @@ void ProfilerMain(void*) {
   size_t rr = 0;
   size_t mode_index = 0;
   while (true) {
+    if (!whole_session && window_last) {
+      const u64 t = armGetSystemTick();
+      sample_stacks = t >= window_first && t < window_last;
+    }
     __real_svcSleepThread(sample_stacks ? sample_interval_ns : kPassiveIntervalNs);
 
     for (size_t tries = 0; sample_stacks && tries < kMaxThreads; ++tries) {
