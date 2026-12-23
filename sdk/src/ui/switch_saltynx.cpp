@@ -889,7 +889,15 @@ void Beat(uint32_t width, uint32_t height) {
 
 void Enable(bool enabled) { g_enabled.store(enabled ? 1 : 0, std::memory_order_relaxed); }
 
+namespace {
+std::atomic<int> g_force_mode{-1};
+}
+void ForceMode(int mode) { g_force_mode.store(mode, std::memory_order_relaxed); }
+
 bool BaseMode(bool real) {
+  if (const int forced = g_force_mode.load(std::memory_order_relaxed); forced >= 0) {
+    return forced != 0;
+  }
   BlockReverseNx* reverse = g_reverse.load(std::memory_order_acquire);
   if (!reverse) {
     // Port 395: the block may not be there yet when the window opens; the saved mode already applies.

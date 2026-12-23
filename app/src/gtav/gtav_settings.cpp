@@ -4,6 +4,7 @@
 #include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/platform.h>
+#include <rex/ui/switch_saltynx.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -19,6 +20,11 @@ REXCVAR_DEFINE_INT32(gtav_resolution, 432, "GTAV",
                      "Height of the 3D picture in handheld mode, in lines: 432 (768x432), 576 (1024x576) or 720 "
                      "(1280x720). Applied when the game starts: it sets banjo_renut_render_height_handheld")
     .range(432, 720);
+REXCVAR_DEFINE_INT32(gtav_output_height, 0, "GTAV",
+                     "Height of the finished picture, in lines: 720, 1080 (which the Switch Lite shrinks to its screen; the "
+                     "3D picture then takes the docked range, banjo_renut_dynamic_docked_low to _high), or 0: the console's "
+                     "mode, or Reverse-NX's, decides")
+    .range(0, 1080);
 REXCVAR_DECLARE(int32_t, gtav_density);
 REXCVAR_DECLARE(int32_t, banjo_renut_render_height_handheld);
 
@@ -60,7 +66,13 @@ void Save() {
   for (std::string_view name : kSettings) out << name << '=' << rex::cvar::GetFlagByName(name) << '\n';
 }
 
+void ApplyOutputHeight() {
+  const int32_t lines = REXCVAR_GET(gtav_output_height);
+  rex::ui::switch_saltynx::ForceMode(lines == 1080 ? 1 : lines == 720 ? 0 : -1);
+}
+
 void Load() {
+  ApplyOutputHeight();  // before the window opens
   if (REXCVAR_GET(gtav_settings_file)) Read();
   REXCVAR_SET(banjo_renut_render_height_handheld, REXCVAR_GET(gtav_resolution));
   REXLOG_INFO("[settings] 3D picture {} lines in handheld mode, population density {} %", REXCVAR_GET(gtav_resolution),

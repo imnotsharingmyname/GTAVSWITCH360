@@ -35,6 +35,10 @@ void Enable(bool enabled);
 // The mode to obey: Reverse-NX's if it is active, otherwise the real one passed in.
 bool BaseMode(bool real);
 
+// GTAVSWITCH360 (2026-12-23): the game's own menu chooses: 1 docked (a 1920x1080 picture, which the Switch Lite shrinks to its
+// screen), 0 handheld, -1 neither (Reverse-NX or the console, as before).
+void ForceMode(int mode);
+
 // What the Reverse-NX block says, as is, for the profile report. Mind the semantics: "by_default"
 // is its "Controlled by system", and when it is true its "Mode" does not decide anything, it only
 // reflects the console's real state. Without a block (no SaltyNX or no plugin), has = false and the
@@ -54,6 +58,7 @@ inline void Update(double, double, uint32_t, uint32_t, uint64_t) {}
 inline void Beat(uint32_t, uint32_t) {}
 inline void Enable(bool) {}
 inline bool BaseMode(bool real) { return real; }
+inline void ForceMode(int) {}
 struct ReverseStateNx {
   bool has;
   bool in_base;

@@ -97,6 +97,19 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
                   {ru ? "Экономия батареи (30)" : "Battery saver (30)", "Battery", "\"Battery\""},
                   {ru ? "30 с генерацией кадров" : "30 fps + frame generation", "30", "\"30\""}};
   rows.push_back(std::move(mode));
+  if (rex::cvar::GetFlagInfo("gtav_output_height")) {  // gtav_settings.cpp; applied by gtav_high_fps.cpp
+    Setting picture;
+    picture.key = "gtav_output_height";
+    picture.label = ru ? "Картинка" : "Picture";
+    picture.help = ru ? "1080p: чётче, но больше работы для графики; высота 3D сама меняется от 432 до 1080 строк ради 40 FPS. "
+                        "720p: быстрее."
+                      : "1080p: a sharper picture, shrunk to this screen, for more graphics work. The 3D height moves "
+                        "between 432 and 1080 lines by itself, for 40 fps first. 720p: faster, 432 to 648 lines.";
+    picture.choices = {{"1080p", "1080", "1080"},
+                       {"720p", "720", "720"},
+                       {ru ? "Как в консоли" : "The console's mode", "0", "0"}};
+    rows.push_back(std::move(picture));
+  }
   if (rex::cvar::GetFlagInfo("gtav_mode_clocks")) {  // gtav_clocks.cpp
     Setting clocks;
     clocks.key = "gtav_mode_clocks";
