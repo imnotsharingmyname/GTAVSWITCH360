@@ -83,6 +83,19 @@ void AddTestRows(std::vector<Setting>& rows, bool ru) {
 void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
   const bool ru = language_row == kRussian;
   rows.clear();
+  // Not a cheat: the menu's own Frame rate row was cleared with the rest, so the modes could not be chosen in the game.
+  // The menu applies it at once and writes it to gtav.toml when it closes.
+  Setting mode;
+  mode.key = "frame_cap";
+  mode.label = ru ? "Режим" : "Performance mode";
+  mode.help = ru ? "Действует сразу и сохраняется. Экономия батареи снижает детализацию в тяжёлых сценах."
+                 : "Takes effect at once and is kept. Battery saver lowers detail in heavy scenes. 30 fps doubles the "
+                   "frames with frame generation.";
+  mode.choices = {{ru ? "Производительность (до 55)" : "Performance (up to 55)", "Auto", "\"Auto\""},
+                  {ru ? "Баланс (40)" : "Balanced (40)", "Balanced", "\"Balanced\""},
+                  {ru ? "Экономия батареи (30)" : "Battery saver (30)", "Battery", "\"Battery\""},
+                  {ru ? "30 с генерацией кадров" : "30 fps + frame generation", "30", "\"30\""}};
+  rows.push_back(std::move(mode));
   rows.push_back(Row(ru, {"Teleport", "Телепорт"}, "gtav_cheat_teleport",
                      {"To the marker: set a waypoint on the pause map first; in a vehicle, the vehicle goes too; by the "
                       "rules of the game's codes",
@@ -204,7 +217,7 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
 blur::GameMenuTab Tab(int language_row) {
   if (language_row == kRussian)
     return {"Чит-меню", "Вверх/вниз: выбор   Влево/вправо: вариант   A: выполнить   L/R: вкладки   +: закрыть"};
-  return {"Cheats", "Up/Down: choose   Left/Right: option   A: do it   L/R: tabs   +: close"};
+  return {"Settings and cheats", "Up/Down: choose   Left/Right: option   A: do it   L/R: tabs   +: close"};
 }
 
 std::string Value(const Setting& row) {

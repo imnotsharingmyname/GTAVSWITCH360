@@ -53,7 +53,7 @@ In the pause menu, under Settings. They are kept in `gtav_settings.ini` next to 
 | Controls | Gyro aiming, Gyro sensitivity | Aim by moving the console while the game aims (ZL). On by default. |
 | Display | Language | The game's language. The game starts in the console's language. |
 
-**L + R + Minus** opens the port's own menu: the cheat menu (the game's cheat codes and a few more, refused during
+**L + R + Minus** opens the port's own menu: the performance mode (first row), the cheat menu (the game's cheat codes and a few more, refused during
 missions just as the game refuses its codes) and the achievements list.
 
 ## Performance
