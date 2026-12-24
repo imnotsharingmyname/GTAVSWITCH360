@@ -28,6 +28,7 @@ REXCVAR_DEFINE_INT32(gtav_picture, 0, "GTAV",
                      "Reverse-NX's, decides")
     .range(0, 5);
 REXCVAR_DEFINE_INT32(gtav_temporal_height, 540, "GTAV", "gtav_picture 4 and 5: the 3D's lines").range(360, 720);
+REXCVAR_DECLARE(bool, gtav_debug_menu);
 REXCVAR_DECLARE(bool, gtav_temporal);
 REXCVAR_DECLARE(bool, gtav_temporal_dynamic);
 REXCVAR_DECLARE(bool, banjo_renut_dynamic_resolution_docked);
@@ -95,6 +96,9 @@ void ApplyPicture() {
 }
 
 void Load() {
+  // Without the developer menu there is no picture to choose: a kept 1 (1080p, shrunk again by the screen) or another
+  // is the sharp 720p.
+  if (!REXCVAR_GET(gtav_debug_menu)) REXCVAR_SET(gtav_picture, 2);
   ApplyPicture();  // before the window opens
   if (REXCVAR_GET(gtav_settings_file)) Read();
   if (REXCVAR_GET(gtav_picture) != 2 && REXCVAR_GET(gtav_picture) != 5)

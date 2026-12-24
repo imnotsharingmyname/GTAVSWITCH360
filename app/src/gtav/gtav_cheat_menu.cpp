@@ -101,7 +101,8 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
     mode.choices.push_back({"30 fps", "30", "\"30\""});
   }
   rows.push_back(std::move(mode));
-  if (rex::cvar::GetFlagInfo("gtav_picture")) {  // gtav_settings.cpp; applied by gtav_high_fps.cpp
+  // The player has one picture, 720p (the user, 2026-12-24): the Switch Lite's screen has 1280x720 pixels.
+  if (developer && rex::cvar::GetFlagInfo("gtav_picture")) {  // gtav_settings.cpp; applied by gtav_high_fps.cpp
     Setting picture;
     picture.key = "gtav_picture";
     picture.label = ru ? "Качество картинки" : "Picture quality";
@@ -109,12 +110,10 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
                       : "The 3D is always drawn at 720 lines. The Switch Lite's screen is 720p: 1080p is shrunk to fit it, looks almost "
                       "the same and costs frames.";
     picture.choices = {{"720p", "2", "2"}, {"1080p", "1", "1"}};
-    if (developer) {
-      picture.choices.push_back({"1080p from frames", "4", "4"});
-      picture.choices.push_back({"720p from frames", "5", "5"});
-      picture.choices.push_back({"Fast 720p", "3", "3"});
-      picture.choices.push_back({"The console's mode", "0", "0"});
-    }
+    picture.choices.push_back({"1080p from frames", "4", "4"});
+    picture.choices.push_back({"720p from frames", "5", "5"});
+    picture.choices.push_back({"Fast 720p", "3", "3"});
+    picture.choices.push_back({"The console's mode", "0", "0"});
     rows.push_back(std::move(picture));
   }
   if (rex::cvar::GetFlagInfo("gtav_frame_generation")) {  // gtav_high_fps.cpp

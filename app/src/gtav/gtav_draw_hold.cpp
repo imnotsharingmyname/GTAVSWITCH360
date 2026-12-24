@@ -1,5 +1,7 @@
-// GTAVSWITCH360 (2026-12-24): distant sun shadows and the reflection map drawn less often. EXPERIMENTAL: not run on a
-// console yet.
+// GTAVSWITCH360 (2026-12-24): distant sun shadows and the reflection map drawn less often. EXPERIMENTAL.
+//
+// Off by default since its first console session (2026-12-24, battery, 1080p): 43.9 ms a frame with and 43.9 ms without
+// ([hold compare], minutes 3 to 8). Only 12 % of the shadow layers were held: the view moves too far between frames.
 //
 // The schedule is LARecomp's (github.com/mzzvxm/larecomp, GPL-3.0-only with section 7 terms, Copyright the LARecomp
 // authors; src/gpu/cascade_schedule_rules.h): near cascades every frame, the third every 2nd, the fourth every 4th, and
@@ -36,7 +38,7 @@
 #include <cmath>
 #include <cstring>
 
-REXCVAR_DEFINE_INT32(gtav_shadow_hold, 2, "GTAV",
+REXCVAR_DEFINE_INT32(gtav_shadow_hold, 0, "GTAV",
                      "EXPERIMENTAL. Distant sun shadows drawn less often while the view moves little. 0: every layer each "
                      "frame, 1: the two distant layers in turn, 2: the third layer every 2nd frame, the fourth every 4th")
     .range(0, 2);
@@ -44,7 +46,7 @@ REXCVAR_DEFINE_DOUBLE(gtav_shadow_hold_travel, 2.0, "GTAV",
                       "gtav_shadow_hold: a layer is drawn at once when its middle moved more than this many percent of its "
                       "width since it was drawn")
     .range(0.0, 20.0);
-REXCVAR_DEFINE_BOOL(gtav_reflection_hold, true, "GTAV",
+REXCVAR_DEFINE_BOOL(gtav_reflection_hold, false, "GTAV",
                     "EXPERIMENTAL. The reflection map (cars, windows) drawn every 2nd frame");
 REXCVAR_DEFINE_INT32(gtav_hold_compare_s, 0, "GTAV",
                      "Switches both holds off and on in turn, this many seconds each, and logs the frame and GPU time of "
