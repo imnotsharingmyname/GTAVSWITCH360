@@ -566,6 +566,8 @@ bool NoLateSnapOn() {
 }
 uint64_t LateSnapsAvoided() { return g_late_snaps_avoided.load(std::memory_order_relaxed); }
 
+uint64_t RefreshPeriod() { return g_period.load(std::memory_order_relaxed); }
+
 uint64_t NextRelease(uint64_t now, uint64_t previous, uint64_t frame_ns, bool *anchored) {
   *anchored = false;
   if (!g_running.load(std::memory_order_acquire))

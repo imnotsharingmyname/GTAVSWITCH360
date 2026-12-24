@@ -79,8 +79,8 @@ constexpr uint32_t kOwn = 9999;  // as high as the player's own
 const ModeClocks& Of(int mode) {
   static constexpr ModeClocks kHighest{"performance", {kOwn, 768, kOwn}, {kOwn, kOwn, kOwn}};
   static constexpr ModeClocks kPerformance{"auto", {kOwn, 768, kOwn}, {kOwn, 998, kOwn}};
-  static constexpr ModeClocks kBalanced{"balanced", {1785, 614, kOwn}, {1785, 921, kOwn}};
-  static constexpr ModeClocks kSaver{"battery", {1581, 460, 1600}, {1581, 614, 1600}};
+  static constexpr ModeClocks kBalanced{"balanced", {1581, 537, kOwn}, {1785, 844, kOwn}};
+  static constexpr ModeClocks kSaver{"battery", {1326, 460, 1600}, {1581, 614, 1600}};
   return mode == -3 ? kPerformance : mode == -4 ? kSaver : mode == -5 ? kBalanced : kHighest;
 }
 
@@ -95,7 +95,11 @@ Table For(int mode, const Table& own) {
       const uint32_t v = own[size_t(p * kModules + module)];
       return v ? v : otherwise;
     };
-    t[size_t(p * kModules + kCpu)] = std::min(want.cpu, limit(kCpu, normal.cpu));
+    uint32_t cpu = limit(kCpu, normal.cpu);
+    // Performance on battery (2026-12-24, the user: "happy to use overclocking while running on battery"): the player's
+    // CPU clock for the charger too; gtav_clock_balance takes it down again where the GPU is the limit.
+    if (battery && mode == -6) cpu = std::max(cpu, own[size_t(kChargingUsb * kModules + kCpu)]);
+    t[size_t(p * kModules + kCpu)] = std::min(want.cpu, cpu);
     t[size_t(p * kModules + kMem)] = std::min(want.mem, limit(kMem, normal.mem));
     const uint32_t gpu = limit(kGpu, normal.gpu);
     t[size_t(p * kModules + kGpu)] = std::min(want.gpu, battery ? std::max(gpu, 768u) : gpu);
@@ -189,7 +193,7 @@ struct Status {
   uint32_t profile;
 };
 static_assert(offsetof(Status, title) == 184 && offsetof(Status, profile) == 192);
-constexpr int kGpuLoad = 2, kCpuLoad = 3;
+constexpr int kGpuLoad = 2, kCpuLoad = 3, kCpuVolt = 2, kGpuVolt = 3;
 
 bool Read(Status& out) {
   alignas(8) static uint8_t bytes[0x500];
@@ -197,6 +201,13 @@ bool Read(Status& out) {
                                .buffers = {{bytes, sizeof(bytes)}})))
     return false;
   std::memcpy(&out, bytes, sizeof(out));
+  static bool told = false;  // how good this chip is: a higher speedo needs less voltage (2.6.2's place for it)
+  if (!told) {
+    told = true;
+    uint16_t speedo[3] = {};
+    std::memcpy(speedo, bytes + 380, sizeof(speedo));
+    REXLOG_INFO("[clocks] speedo CPU {} GPU {} SoC {}", speedo[0], speedo[1], speedo[2]);
+  }
   return out.profile < kProfiles && out.real_hz[kCpu] > 100000000u && out.real_hz[kGpu] > 50000000u;
 }
 
@@ -226,6 +237,7 @@ struct Balance {
   double fps_before = 0, fps = 0;
   bool hot = false;
   // One line a minute.
+  double sum_cpu_v = 0, sum_gpu_v = 0;
   double sum_ms = 0, sum_mw = 0, sum_cpu = 0, sum_gpu = 0, sum_cpu_mhz = 0, sum_gpu_mhz = 0;
   uint32_t sum_frames = 0, looks = 0;
   int32_t hottest = 0;
@@ -242,6 +254,7 @@ struct Balance {
       fps = fps > 0 ? fps * 0.7 + f * 0.3 : f;
       sum_frames += frames, sum_ms += us / 1000.0;
       ++looks;
+      sum_cpu_v += st.voltages[kCpuVolt], sum_gpu_v += st.voltages[kGpuVolt];
       sum_mw += st.power_mw[0], sum_cpu += st.load[kCpuLoad] / 10.0, sum_gpu += st.load[kGpuLoad] / 10.0;
       sum_cpu_mhz += st.real_hz[kCpu] / 1e6, sum_gpu_mhz += st.real_hz[kGpu] / 1e6;
       hottest = std::max(hottest, st.temps[0]);
@@ -249,9 +262,10 @@ struct Balance {
     if (sum_ms > 60000) {
       const double rate = 1000.0 * sum_frames / sum_ms, watts = sum_mw / looks / 1000.0;
       REXLOG_INFO("[power] {:.1f} real fps, battery {:+.2f} W{}, CPU {:.0f} MHz (busiest core {:.0f} %), GPU {:.0f} MHz "
-                  "({:.0f} %), SoC up to {:.1f} C; {} CPU and {} GPU steps under the mode's",
+                  "({:.0f} %), SoC up to {:.1f} C, voltages CPU {:.0f} GPU {:.0f}; {} CPU and {} GPU steps under the mode's",
                   rate, watts, st.profile == kBattery && std::abs(watts) > 0.5 ? fmt::format(" = {:.2f} fps a watt", rate / std::abs(watts)) : "",
-                  sum_cpu_mhz / looks, sum_cpu / looks, sum_gpu_mhz / looks, sum_gpu / looks, hottest / 1000.0, cuts.cpu, cuts.gpu);
+                  sum_cpu_mhz / looks, sum_cpu / looks, sum_gpu_mhz / looks, sum_gpu / looks, hottest / 1000.0, sum_cpu_v / looks, sum_gpu_v / looks, cuts.cpu, cuts.gpu);
+      sum_cpu_v = sum_gpu_v = 0;
       sum_ms = sum_mw = sum_cpu = sum_gpu = sum_cpu_mhz = sum_gpu_mhz = 0;
       sum_frames = looks = 0, hottest = 0;
     }

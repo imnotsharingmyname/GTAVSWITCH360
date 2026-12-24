@@ -89,10 +89,9 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
   Setting mode;
   mode.key = "frame_cap";
   mode.label = ru ? "Профиль питания" : "Power profile";
-  mode.help = ru ? "Частоты, температура и разрешение 3D подбираются сами. Батарея: 30 fps, дольше всего. Баланс: 40 fps. "
-                   "Производительность: сколько получится, и от батареи тоже."
-                 : "Clock speeds, heat and the 3D resolution look after themselves. Battery: 30 fps, lasts longest. "
-                   "Balanced: 40 fps. Performance: as many as the console makes, on battery too.";
+  mode.help = ru ? "Только частоты процессора, графики и памяти. Картинка не меняется."
+                 : "Processor, graphics and memory speeds only. The picture never changes. Battery: low clocks, lasts longest. "
+                   "Balanced: in between. Performance: the highest clocks, for the most fps.";
   mode.choices = {{ru ? "Батарея" : "Battery", "Battery", "\"Battery\""},
                   {ru ? "Баланс" : "Balanced", "Balanced", "\"Balanced\""},
                   {ru ? "Производительность" : "Performance", "MaxFps", "\"MaxFps\""}};
@@ -106,12 +105,13 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
     Setting picture;
     picture.key = "gtav_picture";
     picture.label = ru ? "Качество картинки" : "Picture quality";
-    picture.help = ru ? "720p - размер этого экрана, больше кадров. 1080p мельче сглаживает края, но требует больше работы."
-                      : "720p is this screen's own size and gives more frames. 1080p has slightly finer edges for more work.";
-    picture.choices = {{"720p", "5", "5"}, {"1080p", "4", "4"}};
+    picture.help = ru ? "3D всегда в 720 строк. Экран Switch Lite - 720p: 1080p на нём сжимается, выглядит почти так же и стоит кадров."
+                      : "The 3D is always drawn at 720 lines. The Switch Lite's screen is 720p: 1080p is shrunk to fit it, looks almost "
+                      "the same and costs frames.";
+    picture.choices = {{"720p", "2", "2"}, {"1080p", "1", "1"}};
     if (developer) {
-      picture.choices.push_back({"Sharp 1080p (FSR 1)", "1", "1"});
-      picture.choices.push_back({"Sharp 720p", "2", "2"});
+      picture.choices.push_back({"1080p from frames", "4", "4"});
+      picture.choices.push_back({"720p from frames", "5", "5"});
       picture.choices.push_back({"Fast 720p", "3", "3"});
       picture.choices.push_back({"The console's mode", "0", "0"});
     }

@@ -12,8 +12,7 @@
 // than 30 doubled, which "feels like 30 or less"). A generated frame needs the next real one first, so it adds delay, and
 // under 30 real a pair does not fit a whole number of 60 Hz refreshes (17.5 and 27 ms measured). Where the processor
 // holds the game under 33 fps the resolution gets the usual GPU budget back. gtav_auto_frame_gen: 30 doubled there.
-// "Balanced" holds gtav_balanced_fps (40), "Battery" 30 with the detail easing down.
-// "MaxFps" (the menu's Performance) is Auto with the detail easing down where the game cannot hold 40 fps: plugged in, the console of 2026-12-23 (GPU 1152 MHz) made
+// "Battery", "Balanced" and "MaxFps" (the menu's Performance) set the clocks only (2026-12-24). Plugged in, the console of 2026-12-23 (GPU 1152 MHz) made
 // 36.6 fps with the GPU at 19 ms of 27 and the four cores 85-90 % busy, 47.7 under 1800 draws and 32.5 over 2600.
 // The console's session of 2026-12-23 had 13-20 ms of main thread work a frame in its lighter windows, held to 33.3 by
 // the limiter, and a median of 38.5 ms in the busy ones.
@@ -376,8 +375,9 @@ void BeforeGameLimiter(uint8_t* base) {
   gtav::settings::ApplyPicture();
   ProfileGpu(frame_ms);
   if (!Bench(now, frame_ms, wait_ms)) {
-    const bool battery = cap == -4;
-    const bool most = cap == -6;
+    // 2026-12-24 (the user: the profiles are "about overclocking, not visuals at all"): Battery, Balanced and Performance
+    // are clocks only (gtav_clocks.cpp). The same limit of 55, resolution and detail in all three.
+    const bool profile = cap <= -4 && cap >= -6;
     static int generation = 0;
     if (const int want = REXCVAR_GET(gtav_frame_generation); want != generation) {
       generation = want;
@@ -387,13 +387,10 @@ void BeforeGameLimiter(uint8_t* base) {
     const bool own = generation == 2 && renut::gpu::temporal::FrameMotionOn();  // false: its shaders failed
     if (generation && !own) {  // LSFG, whatever the mode: 30 real frames, each with one made between
       Mode(30, PairsFit(now, frame_ms, wait_ms), false);
-    } else if (cap == -3 || most) {
+    } else if (profile) {
+      Mode(kHigh, false, true);
+    } else if (cap == -3) {
       Auto(now, frame_ms, wait_ms);
-    } else if (battery) {  // 30 real frames, nothing generated, less drawn where a scene is heavy
-      Mode(30, false, false);
-    } else if (cap == -5) {
-      Mode(REXCVAR_GET(gtav_balanced_fps), false, false);
-      g_gpu_budget_us.store(900000 / REXCVAR_GET(gtav_balanced_fps), std::memory_order_relaxed);  // 22.5 ms at 40
     } else {
       const bool fast = cap <= 0 || cap > 30;
       Mode(0, false, fast);
@@ -408,7 +405,7 @@ void BeforeGameLimiter(uint8_t* base) {
                               std::memory_order_relaxed);
     }
     const int cap_now = g_cap_now.load(std::memory_order_relaxed);
-    Detail(battery || most || REXCVAR_GET(gtav_auto_detail), now, cap_now ? cap_now : cap, frame_ms, wait_ms);
+    Detail(!profile && REXCVAR_GET(gtav_auto_detail), now, cap_now ? cap_now : cap, frame_ms, wait_ms);
   }
   if (const int override_cap = g_cap_now.load(std::memory_order_relaxed)) cap = override_cap;
   Played(frame_ms, wait_ms, SafeCap(cap));

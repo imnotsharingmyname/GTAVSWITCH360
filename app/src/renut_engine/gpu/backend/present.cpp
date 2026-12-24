@@ -27,6 +27,7 @@
 #include "renut_engine/gpu/backend/gpu_profile.h"
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/render/temporal.h"
+#include "renut_engine/display_sync.h"
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/log.h"
 #if defined(PLUME_DEKO3D)
@@ -966,7 +967,9 @@ struct Timeline {
   bool real = true;          // then the real frame itself
 
   void Next(double ms, bool known) {
-    constexpr double kRefreshMs = 1000.0 / 60.0;
+    // The display's own rate: Horizon OC's profile runs this Lite's at 70 Hz (2026-12-24's log: 14.29 ms).
+    const uint64_t period = banjo::display_sync::RefreshPeriod();
+    const double kRefreshMs = period > 7000000 && period < 26000000 ? double(period) / 1e6 : 1000.0 / 60.0;
     ms = std::clamp(ms, 5.0, 100.0);
     interval_ms = interval_ms > 0.0 ? interval_ms * 0.85 + ms * 0.15 : ms;
     // A little fewer pictures while the ones handed over still wait: they must never hold the game back.

@@ -56,6 +56,9 @@ bool QueueDrainOn();
 // after the phase gives a tick; the game's Swap (renutFrameLimit, pacman_keys.cpp) waits for it. Futari's vblank handler
 // is not used: this game's frames do not count vblanks, so the wait is at the Swap. FramePacingOn: the key and
 // banjo_display_sync. WaitForFrameStart: the game's thread, once a frame.
+// GTAVSWITCH360 (2026-12-24): the display's measured refresh period in ns; 0 while it is not known.
+uint64_t RefreshPeriod();
+
 bool FramePacingOn();
 void WaitForFrameStart();
 
