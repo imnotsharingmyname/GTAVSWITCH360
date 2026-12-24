@@ -25091,7 +25091,8 @@ void QueueByteReadbackLocked(VideoState &s, HostTexture *dest) {
     return;
   plume::RenderBuffer *&buffer = g_byte_readback_buffer[s.frame];
   if (!buffer)
-    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kByteReadbackStride * kByteReadbackCount))
+    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kByteReadbackStride * kByteReadbackCount,
+                                                                           plume::RenderBufferFlag::HOST_CACHED))
                  .release();
   if (!buffer)
     return;
@@ -25160,7 +25161,7 @@ void CompleteByteReadbacksLocked(uint32_t slot) {
   if (list.empty())
     return;
   plume::RenderBuffer *buffer = g_byte_readback_buffer[slot];
-  const plume::RenderRange range(0, uint64_t(kByteReadbackStride) * kByteReadbackCount);
+  const plume::RenderRange range(0, uint64_t(kByteReadbackStride) * list.size());  // the entries in use, from the first
   if (const auto *data = static_cast<const u8 *>(buffer->map(0, &range))) {
     for (const ByteReadback &r : list)
       WriteByteReadbackLocked(r, data + r.offset);
@@ -25288,7 +25289,8 @@ void QueueFloatReadbackLocked(VideoState &s, HostTexture *dest) {
     return;
   plume::RenderBuffer *&buffer = g_float_readback_buffer[s.frame];
   if (!buffer)
-    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kFloatReadbackStride * kFloatReadbackCount))
+    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kFloatReadbackStride * kFloatReadbackCount,
+                                                                           plume::RenderBufferFlag::HOST_CACHED))
                  .release();
   if (!buffer)
     return;
@@ -25307,12 +25309,14 @@ void QueueFloatReadbackLocked(VideoState &s, HostTexture *dest) {
     list.push_back(entry);
   g_bound.framebuffer = nullptr;
 }
+// GTAVSWITCH360 (2026-12-24): the buffer is CPU-cached (map drops its lines first), as the memexport readback's. Uncached,
+// this loop's 16384 loads a frame were 18 % of the render thread's running samples on the console (GTA V's water maps).
 void CompleteFloatReadbacksLocked(uint32_t slot) {
   std::vector<FloatReadback> &list = g_float_readbacks[slot];
   if (list.empty())
     return;
   plume::RenderBuffer *buffer = g_float_readback_buffer[slot];
-  const plume::RenderRange range(0, uint64_t(kFloatReadbackStride) * kFloatReadbackCount);
+  const plume::RenderRange range(0, uint64_t(kFloatReadbackStride) * list.size());  // the entries in use, from the first
   if (const auto *data = static_cast<const u8 *>(buffer->map(0, &range))) {
     for (const FloatReadback &r : list) {
       u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa);

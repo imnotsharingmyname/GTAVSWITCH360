@@ -57,6 +57,10 @@ REXCVAR_DEFINE_BOOL(gtav_sharpen_native, false, "GTAV",
                     "The 3D picture sharpened (FSR 1's RCAS, banjo_renut_upscale_sharpness) when it is drawn at the "
                     "display's own height too, not only after enlarging. Set by gtav_picture = 2");
 
+REXCVAR_DEFINE_BOOL(gtav_sharpen_swap, true, "GTAV",
+                    "gtav_sharpen_native: the target gives its image to the pass and takes a second one, instead of being "
+                    "copied first. The same pixels, one full-screen pass less. false: copied");
+
 namespace renut::gpu {
 // render/draw.cpp (banjo-nx 2026-11-24): a resolve left in the target's image, settled as at a whole clear.
 void HandOverBeforeWholeWriteLocked(HostSurface *surface);
@@ -419,6 +423,58 @@ void UiScaleForgetTargetLocked(const HostSurface *surface) {
   }
 }
 
+// GTAVSWITCH360 (2026-12-24, gtav_sharpen_swap): the picture stays in the image it was drawn in and is read there; the
+// target goes on with a second image of its kind, which RCAS writes whole. Not while a texture still shares the image.
+bool SharpenSwapLocked(HostSurface *surface, plume::RenderPipeline *rcas, uint32_t slot, double stops) {
+  static DepthImage &other = *new DepthImage;  // kept until exit
+  VideoState &s = State();
+  const uint32_t width = surface->scale.Size(surface->width), height = surface->scale.Size(surface->height);
+  if (surface->handed)
+    return false;
+  if (other.texture && (other.host_width != width || other.host_height != height || other.format != surface->format ||
+                        other.samples != surface->samples)) {
+    RetireDepthImageLocked(other);
+    other = DepthImage{};
+  }
+  if (!other.texture && !MakeDepthImageLocked(*surface, other))
+    return false;
+  SwapDepthImageLocked(*surface, other);
+  HostSurface *const colors[] = {surface};
+  plume::RenderFramebuffer *target = GetFramebufferLocked(colors, 1, nullptr);
+  if (!target) {
+    SwapDepthImageLocked(*surface, other);
+    return false;
+  }
+  static const uint32_t kLabel = gpu_profile::Label("UI sharpen");
+  gpu_profile::Mark(s, kLabel);
+  plume::RenderCommandList *cmd = s.command_list;
+  const plume::RenderTextureBarrier barriers[2] = {
+      plume::RenderTextureBarrier(other.texture.get(), plume::RenderTextureLayout::SHADER_READ),
+      plume::RenderTextureBarrier(surface->texture.get(), plume::RenderTextureLayout::COLOR_WRITE)};
+  cmd->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, barriers, 2);
+  other.layout = plume::RenderTextureLayout::SHADER_READ;
+  surface->layout = plume::RenderTextureLayout::COLOR_WRITE;
+  UtilityPush push{};
+  push.scale[0] = 1.0f / float(width);
+  push.scale[1] = 1.0f / float(height);
+  push.translate[0] = float(width);
+  push.translate[1] = float(height);
+  push.texture_index = slot;
+  push.sampler_index = kPointClampSamplerSlot;
+  push.param0 = float(std::exp2(-stops));
+  cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+  cmd->setFramebuffer(target);
+  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
+  cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
+  cmd->setPipeline(rcas);
+  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  cmd->drawInstanced(3, 1, 0, 0);
+  ++surface->writes;  // banjo_renut_resolve_skip: the target changed
+  return true;
+}
+
 // GTAVSWITCH360 (2026-12-24, gtav_sharpen_native): the 3D already at the display's resolution, sharpened in place with
 // FSR 1's RCAS, as the enlarged picture is: a copy (one read a pixel), then RCAS back into the target. Before the HUD.
 bool SharpenInPlaceLocked(HostSurface *surface) {
@@ -433,6 +489,10 @@ bool SharpenInPlaceLocked(HostSurface *surface) {
   HostSurface *const colors[] = {surface};
   plume::RenderFramebuffer *target = GetFramebufferLocked(colors, 1, nullptr);
   const uint32_t width = surface->scale.Size(surface->width), height = surface->scale.Size(surface->height);
+  if (rcas && slot != kInvalidDescriptor && REXCVAR_GET(gtav_sharpen_swap) && SharpenSwapLocked(surface, rcas, slot, stops)) {
+    last_frame = TextureFrameLocked();
+    return true;
+  }
   if (!copy || !rcas || slot == kInvalidDescriptor || !target ||
       !MakeSharpenTarget(s, p.sharpen, width, height, surface->format))
     return false;

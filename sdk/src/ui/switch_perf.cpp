@@ -140,8 +140,8 @@ constexpr u64 kReportSeconds = 10;
  * see the warm-up loop in ProfilerMain.
  */
 constexpr u64 kStartDelayNs = 8000000000ULL;
-constexpr size_t kMaxSamples = 1 << 15;
-constexpr size_t kFrames = 10;
+constexpr size_t kMaxSamples = 1 << 14;
+constexpr size_t kFrames = 16;
 // 0-32 renderer/audio counters (see RexSwitchPerfAdd); 40-55 host-runtime overhead (include/rex/sys_counters.h).
 constexpr unsigned kCounterCount = 64;
 }  // namespace
@@ -1535,7 +1535,8 @@ void ProfilerMain(void*) {
   Report(1, tick_freq, counters_last, "startup");
   report_start = armGetSystemTick();
 
-  size_t rr = 0;
+  size_t rr = 0, rr_busy = 0;
+  u32 sample_turn = 0;
   size_t mode_index = 0;
   while (true) {
     if (!whole_session && window_last) {
@@ -1544,12 +1545,17 @@ void ProfilerMain(void*) {
     }
     __real_svcSleepThread(sample_stacks ? sample_interval_ns : kPassiveIntervalNs);
 
-    for (size_t tries = 0; sample_stacks && tries < kMaxThreads; ++tries) {
-      const size_t idx = rr;
-      rr = (rr + 1) % kMaxThreads;
+    // GTAVSWITCH360 (2026-12-24): three samples of four go round the threads that used at least a tenth of a core in the last
+    // report. Round all of them, the main thread got 47 samples in 10 s and most went to threads that sleep.
+    const bool busy_turn = (++sample_turn & 3u) != 0;
+    for (size_t tries = 0; sample_stacks && tries < 2 * kMaxThreads; ++tries) {
+      const bool busy_only = busy_turn && tries < kMaxThreads;
+      size_t& next = busy_only ? rr_busy : rr;
+      const size_t idx = next;
+      next = (next + 1) % kMaxThreads;
       Slot& s = g_slots[idx];
       const u32 h = s.handle.load();
-      if (!h || !s.busy) {
+      if (!h || !s.busy || (busy_only && s.cpu < 10.0)) {
         continue;
       }
       if (R_FAILED(svcSetThreadActivity(h, ThreadActivity_Paused))) {
@@ -1599,6 +1605,21 @@ void ProfilerMain(void*) {
               break;
             }
             fp = next;
+          }
+          // GTAVSWITCH360 (2026-12-24): recompiled code keeps no x29 chain, so a wait inside it had no caller past the first
+          // game function. For a thread in the kernel, the words of its stack that follow a call instruction instead: the
+          // same return addresses and the game's (now and then a stale one).
+          if (AfterSvc(out.pc) && !(ctx.sp & 7)) {
+            u64 found[kFrames]{};
+            size_t n = 0;
+            const u64 end = std::min<u64>(hi, ctx.sp + 0x2000);
+            for (u64 at = ctx.sp; at + 8 <= end && n < kFrames; at += 8) {
+              const u64 v = *reinterpret_cast<const u64*>(at);
+              if ((v & 3) || v < g_text_lo + 4 || !InText(v)) continue;
+              const u32 insn = *reinterpret_cast<const u32*>(v - 4);
+              if ((insn & 0xFC000000u) == 0x94000000u || (insn & 0xFFFFFC1Fu) == 0xD63F0000u) found[n++] = v;
+            }
+            if (n) std::memcpy(out.frames, found, sizeof(found));
           }
         }
       }
