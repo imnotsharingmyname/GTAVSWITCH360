@@ -14,7 +14,7 @@ struct TemporalPush
     // pixels, the source's width, height
     float4 rows[4];
     float4 size;  // the output's 1 / width, 1 / height, width, height
-    uint color, depth, history, flags;  // flags: 1 no history, 2 greater depths are nearer
+    uint color, depth, history, flags;  // flags: 1 no history, 2 greater depths are nearer; from bit 8: the network's slot
 };
 #include "utility.hlsli"
 #ifdef __spirv__
@@ -85,10 +85,32 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     const float3 mean = (c0 + c1 + c2 + c3 + c4) * 0.2;
     const float3 spread = sqrt(max((c0 * c0 + c1 * c1 + c2 * c2 + c3 * c3 + c4 * c4) * 0.2 - mean * mean, 0.0)) *
                           lerp(2.4, 1.25, moved);
-    const float3 low = max(min(c0, min(min(c1, c2), min(c3, c4))), mean - spread);
-    const float3 high = min(max(c0, max(max(c1, c2), max(c3, c4))), mean + spread);
+    const float3 least = min(c0, min(min(c1, c2), min(c3, c4))), most = max(c0, max(max(c1, c2), max(c3, c4)));
+#ifdef STEERED
+    // -1 to 1 each: how loose the colours are held, the new sample's weight, the pull to it, and the picture from the
+    // same place against the moved one
+    const float4 steer = g_Color[g_T.flags >> 8].SampleLevel(smooth, uv, 0) * 2.0 - 1.0;
+    const float3 room = max(steer.x, 0.0) * (most - least), reach = spread * exp2(2.0 * steer.x);
+    const float3 low = max(least - room, mean - reach), high = min(most + room, mean + reach);
+#else
+    const float3 low = max(least, mean - spread);
+    const float3 high = min(most, mean + spread);
+#endif
     float3 held = min(max(kept, low), high);
     float off = Luma(abs(kept - held));
+#ifdef STEERED
+    [branch] if (moved > 0.05 && off + 0.3 * steer.w > 0.035)
+    {
+        const float3 still = history.SampleLevel(nearest, uv, 0).rgb;
+        const float3 still_held = min(max(still, low), high);
+        const float still_off = Luma(abs(still - still_held));
+        const float take = saturate((off - still_off - 0.06 + 0.3 * steer.w) * 20.0 + 0.5);
+        held = lerp(held, still_held, take);
+        off = lerp(off, still_off, take);
+    }
+    float amount = min((0.03 + 0.35 * exp2(-5.7708 * dot(d, d))) * exp2(3.0 * steer.y), 1.0);
+    amount += (1.0 - amount) * min(max(off - 0.05, 0.0) * 6.0 * exp2(2.0 * steer.z), 0.7 + 0.3 * max(steer.z, 0.0));
+#else
     [branch] if (off > 0.1 && moved > 0.05)
     {
         const float3 still = history.SampleLevel(nearest, uv, 0).rgb;
@@ -102,5 +124,6 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     }
     float amount = 0.03 + 0.35 * exp2(-5.7708 * dot(d, d));
     amount += (1.0 - amount) * min(max(off - 0.05, 0.0) * 6.0, 0.7);
+#endif
     return float4(lerp(held, now, amount), 1.0);
 }

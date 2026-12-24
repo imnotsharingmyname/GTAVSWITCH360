@@ -834,7 +834,7 @@ void LatchResolutionScaleLocked() {
     if (const bool temporal_now = temporal::DynamicOn(); temporal_now != temporal_was) {
       static int32_t steps[2][kMaxDynamicSteps];
       static int counts[2];
-      static constexpr int32_t kOwn[] = {432, 468, 504, 540, 576, 612, 648, 720};
+      static constexpr int32_t kOwn[] = {468, 504, 540, 576, 612, 648, 684, 720};
       static_assert(std::size(kOwn) <= size_t(kMaxDynamicSteps));
       for (int m = 0; m < 2; ++m) {
         if (temporal_now) {
@@ -885,7 +885,7 @@ void LatchResolutionScaleLocked() {
       // targets were. A change of mode keeps the 720 start (night_gpu2: docking mid-game with the heap at its end).
       if (first_start && docked && DockedStartTop())
         start = count - 1;
-      g_dynamic_step = temporal_was ? std::min(3, count - 1) : start;  // 540 lines
+      g_dynamic_step = temporal_was ? std::min(2, count - 1) : start;  // 540 lines
     }
     ++g_latches;
 #if defined(PLUME_DEKO3D)

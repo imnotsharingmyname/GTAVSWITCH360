@@ -28,6 +28,9 @@ REXCVAR_DEFINE_INT32(gtav_picture, 0, "GTAV",
                      "Reverse-NX's, decides")
     .range(0, 5);
 REXCVAR_DEFINE_INT32(gtav_temporal_height, 540, "GTAV", "gtav_picture 4 and 5: the 3D's lines").range(360, 720);
+REXCVAR_DEFINE_BOOL(gtav_upscaler, true, "GTAV",
+                    "EXPERIMENTAL: without the developer menu the picture is 5: 1280x720 put together over the frames, the 3D "
+                    "at as many lines (468 to 720) as the GPU has time for. false: 2, the 3D at 720 lines always");
 REXCVAR_DECLARE(bool, gtav_debug_menu);
 REXCVAR_DECLARE(bool, gtav_temporal);
 REXCVAR_DECLARE(bool, gtav_temporal_dynamic);
@@ -97,8 +100,8 @@ void ApplyPicture() {
 
 void Load() {
   // Without the developer menu there is no picture to choose: a kept 1 (1080p, shrunk again by the screen) or another
-  // is the sharp 720p.
-  if (!REXCVAR_GET(gtav_debug_menu)) REXCVAR_SET(gtav_picture, 2);
+  // is the 720p of gtav_upscaler.
+  if (!REXCVAR_GET(gtav_debug_menu)) REXCVAR_SET(gtav_picture, REXCVAR_GET(gtav_upscaler) ? 5 : 2);
   ApplyPicture();  // before the window opens
   if (REXCVAR_GET(gtav_settings_file)) Read();
   if (REXCVAR_GET(gtav_picture) != 2 && REXCVAR_GET(gtav_picture) != 5)

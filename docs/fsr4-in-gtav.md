@@ -65,3 +65,40 @@ temporal picture (21 against 24 dB), and in a generated frame it stays at one of
 **For whoever edits `draw.cpp`:** another branch or call in `FastDrawLocked` or `DrawStateLockedInner` changes their shape
 and the compiler silently drops their recorded profiles. Compile it with `-Wcoverage-mismatch` without
 `-Wno-coverage-mismatch`; only "number of counters" and "control flow" messages matter.
+
+## 2026-12-24, later: the network behind the picture, and the shift that was missing (EXPERIMENTAL, not run on a console yet)
+
+- **The shift reached 5 draws a frame.** The console's log of ba114b49 says "5 draws shifted": `ShiftLocked` asked for a
+  viewport at 0,0, and `banjo_renut_half_pixel_offset` puts every scene viewport at half a pixel. Without the shift the
+  frames hold the same samples, and nothing can be put together from them. Now up to 0.51 pixels pass.
+- **`gtav_temporal_net`** (default true): a trained network (nxup v4) looks at the last picture against the colours here
+  now, at half the output's size, and steers four of `ui_temporal_ps.hlsl`'s rules at a quarter of it: `ui_steer_in_ps`,
+  `_a_`, `_b_`, `_c_` (written by nxup's `v4/gen_hlsl.py`), then `ui_temporal_net_ps`. It was trained mostly without the
+  motion of single objects, as in the game, with things that stay in place on the screen, from 480 to 600 lines to 720.
+- **`gtav_upscaler`** (default true): `gtav_picture` 5 without the developer menu, 468 to 720 lines by the GPU's time.
+  false: 720 lines always, as before.
+
+Scores of the trained network (nxup v4, a61239f; made-up test scenes, all kinds of motion, against a clean 720p
+picture; higher dB and lower flicker are better). "720 now" is the picture the game has shown so far.
+
+| 3D lines | fixed rule | network | 720 now |
+|---|---|---|---|
+| 505 | 18.61 dB, 18.5 | 19.69 dB, 18.3 | 19.24 dB, 16.1 |
+| 540 | 18.93 dB, 18.2 | 20.42 dB, 16.7 | 20.18 dB, 15.0 |
+| 610 | 19.11 dB, 17.9 | 20.85 dB, 15.9 | 20.18 dB, 15.4 |
+| 685 | 19.94 dB, 15.8 | 21.68 dB, 13.5 | 20.19 dB, 14.2 |
+| 720 | 18.64 dB, 18.8 | 20.20 dB, 16.7 | 18.60 dB, 19.0 |
+
+Up to about 610 lines it flickers somewhat more than today's picture. 468 lines was not scored. Neither the time nor
+the look has been checked on a console.
+
+CORRECTION (2026-12-24, 23:16): those scores came from small, short clips. On the two wide recorded scenes (360 to 720 lines,
+nxup v4/vs_fsr4.py) the same network, s8, is WORSE than the fixed rule: 22.41 against 23.97 dB and 33.87 against 34.83
+(AMD's FSR 4: 22.95 and 35.62). Its first output (how loose the colours are held) does the harm. s8 must not be installed;
+v4/train5.py trains again on longer, wider clips from 360 to 720 lines.
+
+RESULT (23:35): w8, trained on longer and wider clips, loses to the fixed rule on the recorded scenes too (21.94 / 33.39 dB). At
+the game's ratios (v4/game4.py, a still world under a moving camera) the rule has 24.07 dB at 467 lines, 24.75 at 540, 25.22
+at 612 and 25.82 at 720; the network 23.67 to 25.78; 720 lines drawn outright, without SMAA, 22.31. The rule flickers a little
+more than the outright picture below 720 lines (6.05 against 5.26 at 540). The network wins only where things move by
+themselves (23.63 against 22.82 at 540). So `gtav_temporal_net` is off by default and the shipped upscaler is the fixed rule.

@@ -64,9 +64,9 @@ REXCVAR_DEFINE_INT32(gtav_frame_generation, 0, "GTAV",
                      "(EXPERIMENTAL) = this port's own, from the camera's and the objects' motion: a picture for each of the "
                      "screen's 60 refreshes from any number of real frames")
     .range(0, 2);
-REXCVAR_DEFINE_INT32(gtav_temporal_battery_us, 23000, "GTAV",
+REXCVAR_DEFINE_INT32(gtav_temporal_battery_us, 25000, "GTAV",
                      "gtav_picture 4 and 5: the GPU's time a frame in microseconds that the 3D's lines aim at on battery "
-                     "in the modes above 30 fps (23000: a little over 40 fps)")
+                     "in the modes above 30 fps (25000: 40 fps)")
     .range(8000, 40000);
 REXCVAR_DEFINE_INT32(gtav_temporal_charging_us, 18000, "GTAV",
                      "The same while charging (18000: a little over 50 fps)")

@@ -11,6 +11,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 
 #include "renut_engine/gpu/backend/backend.h"
@@ -27,6 +28,11 @@
 #include "host_shaders/ui_frame_ps.spirv.h"
 #include "host_shaders/ui_luma_ps.spirv.h"
 #include "host_shaders/ui_motion_ps.spirv.h"
+#include "host_shaders/ui_steer_a_ps.spirv.h"
+#include "host_shaders/ui_steer_b_ps.spirv.h"
+#include "host_shaders/ui_steer_c_ps.spirv.h"
+#include "host_shaders/ui_steer_in_ps.spirv.h"
+#include "host_shaders/ui_temporal_net_ps.spirv.h"
 #include "host_shaders/ui_temporal_ps.spirv.h"
 #if defined(PLUME_DEKO3D)
 #include "host_shaders/smaa_vs.deko3d.h"
@@ -35,6 +41,11 @@
 #include "host_shaders/ui_frame_ps.deko3d.h"
 #include "host_shaders/ui_luma_ps.deko3d.h"
 #include "host_shaders/ui_motion_ps.deko3d.h"
+#include "host_shaders/ui_steer_a_ps.deko3d.h"
+#include "host_shaders/ui_steer_b_ps.deko3d.h"
+#include "host_shaders/ui_steer_c_ps.deko3d.h"
+#include "host_shaders/ui_steer_in_ps.deko3d.h"
+#include "host_shaders/ui_temporal_net_ps.deko3d.h"
 #include "host_shaders/ui_temporal_ps.deko3d.h"
 #endif
 #if defined(_WIN32)
@@ -44,14 +55,22 @@
 #include "host_shaders/ui_frame_ps.dxil.h"
 #include "host_shaders/ui_luma_ps.dxil.h"
 #include "host_shaders/ui_motion_ps.dxil.h"
+#include "host_shaders/ui_steer_a_ps.dxil.h"
+#include "host_shaders/ui_steer_b_ps.dxil.h"
+#include "host_shaders/ui_steer_c_ps.dxil.h"
+#include "host_shaders/ui_steer_in_ps.dxil.h"
+#include "host_shaders/ui_temporal_net_ps.dxil.h"
 #include "host_shaders/ui_temporal_ps.dxil.h"
 #endif
 
 REXCVAR_DEFINE_BOOL(gtav_temporal, false, "GTAV",
                     "EXPERIMENTAL: the 3D picture enlarged with the frames before it (camera motion from the depth), "
                     "instead of SMAA and FSR 1. Set by gtav_picture = 4 and 5");
+REXCVAR_DEFINE_BOOL(gtav_temporal_net, false, "GTAV",
+                    "EXPERIMENTAL: a small network trained on moving scenes steers how gtav_temporal puts the frames together "
+                    "(ui_steer_*_ps.hlsl). false: its fixed rules");
 REXCVAR_DEFINE_BOOL(gtav_temporal_dynamic, true, "GTAV",
-                    "gtav_picture 4 and 5: the 3D between 432 and 720 lines by the GPU's time a frame (false: "
+                    "gtav_picture 4 and 5: the 3D between 468 and 720 lines by the GPU's time a frame (false: "
                     "gtav_temporal_height lines always)");
 REXCVAR_DEFINE_BOOL(gtav_frame_motion, false, "GTAV",
                     "EXPERIMENTAL: the generated frame between two real ones made from the camera's own motion, at the "
@@ -151,6 +170,24 @@ struct Target {
   }
 };
 
+// The network's targets: what it looks at (half the output's size), its values (a quarter; 8 in two pictures, by turns)
+// and its four answers.
+struct Steer {
+  bool failed = false;
+  std::unique_ptr<plume::RenderShader> ps[5];  // in, a, b, c, the steered ui_temporal_ps
+  std::unique_ptr<plume::RenderPipeline> pipeline[5];
+  Target in, value[2][2], answer;
+  std::unique_ptr<plume::RenderFramebuffer> pair[2];
+  uint32_t width = 0, height = 0;
+  void Release() {
+    for (auto &f : pair)
+      Video::RetireLocked(std::move(f));
+    for (Target *t : {&in, &value[0][0], &value[0][1], &value[1][0], &value[1][1], &answer})
+      t->Release();
+    width = height = 0;
+  }
+} g_steer;
+
 struct Pass {
   bool failed = false;
   std::unique_ptr<plume::RenderShader> vs, ps;
@@ -170,7 +207,7 @@ uint64_t g_frame = 0;
 float g_shift[2] = {};
 // For the log, a minute at a time.
 struct Counts {
-  uint32_t frames = 0, resolved = 0, fresh = 0, no_camera = 0, depth_written = 0, cuts = 0, other_view = 0;
+  uint32_t frames = 0, resolved = 0, fresh = 0, no_camera = 0, depth_written = 0, cuts = 0, other_view = 0, net = 0;
   uint64_t shifted = 0, shifted_small = 0, others = 0;
 } g_counts;
 
@@ -225,7 +262,8 @@ bool MakeTargets(VideoState &s, uint32_t width, uint32_t height) {
 
 // A full-screen pass of one of the shaders here into a colour format.
 std::unique_ptr<plume::RenderPipeline> MakePass(VideoState &s, const plume::RenderShader *vs,
-                                                const plume::RenderShader *ps, plume::RenderFormat format) {
+                                                const plume::RenderShader *ps, plume::RenderFormat format,
+                                                uint32_t targets = 1) {
   if (!vs || !ps)
     return nullptr;
   plume::RenderGraphicsPipelineDesc desc;
@@ -234,9 +272,11 @@ std::unique_ptr<plume::RenderPipeline> MakePass(VideoState &s, const plume::Rend
   desc.pixelShader = ps;
   desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
   desc.cullMode = plume::RenderCullMode::NONE;
-  desc.renderTargetCount = 1;
-  desc.renderTargetFormat[0] = format;
-  desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+  desc.renderTargetCount = targets;
+  for (uint32_t i = 0; i < targets; ++i) {
+    desc.renderTargetFormat[i] = format;
+    desc.renderTargetBlend[i] = plume::RenderBlendDesc::Copy();
+  }
   desc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
   return s.device->createGraphicsPipeline(desc);
 }
@@ -295,6 +335,95 @@ bool MakePipeline(VideoState &s) {
   return true;
 }
 
+constexpr plume::RenderFormat kSteerFormat = plume::RenderFormat::R8G8B8A8_UNORM;
+
+bool MakeSteer(VideoState &s, uint32_t width, uint32_t height) {
+  Steer &n = g_steer;
+  if (n.failed)
+    return false;
+  if (!n.pipeline[4]) {
+    n.ps[0] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_steer_in_ps), "ui_steer_in_ps");
+    n.ps[1] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_steer_a_ps), "ui_steer_a_ps");
+    n.ps[2] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_steer_b_ps), "ui_steer_b_ps");
+    n.ps[3] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_steer_c_ps), "ui_steer_c_ps");
+    n.ps[4] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_temporal_net_ps), "ui_temporal_net_ps");
+    bool good = true;
+    for (int i = 0; i < 5; ++i) {
+      n.pipeline[i] = MakePass(s, g_pass.vs.get(), n.ps[i].get(), i == 4 ? kFormat : kSteerFormat, i == 1 || i == 2 ? 2 : 1);
+      good &= n.pipeline[i] != nullptr;
+    }
+    if (!good) {
+      n.failed = true;
+      RGPU_WARN("[temporal] the network's shaders could not be made: the fixed rules");
+      return false;
+    }
+  }
+  const uint32_t w = width / 4, h = height / 4;
+  if (n.width == w && n.height == h)
+    return true;
+  n.Release();
+  bool good = MakeTarget(s, n.in, w * 2, h * 2, kSteerFormat, "gtav steer in") &&
+              MakeTarget(s, n.answer, w, h, kSteerFormat, "gtav steer answer");
+  for (int i = 0; i < 2 && good; ++i) {
+    good = MakeTarget(s, n.value[i][0], w, h, kSteerFormat, "gtav steer values") &&
+           MakeTarget(s, n.value[i][1], w, h, kSteerFormat, "gtav steer values");
+    if (good) {
+      const plume::RenderTexture *colors[2] = {n.value[i][0].texture.get(), n.value[i][1].texture.get()};
+      n.pair[i] = s.device->createFramebuffer(plume::RenderFramebufferDesc(colors, 2, nullptr));
+      good = n.pair[i] != nullptr;
+    }
+  }
+  if (!good) {
+    n.Release();
+    n.failed = true;
+    RGPU_WARN("[temporal] the network's pictures could not be made: the fixed rules");
+    return false;
+  }
+  n.width = w;
+  n.height = h;
+  return true;
+}
+
+// The network over this frame: its answers' slot. 'seen' is the push of ui_temporal_ps.
+uint32_t RunSteer(VideoState &s, const Push &seen) {
+  Steer &n = g_steer;
+  const auto to = [&](std::initializer_list<Target *> list, plume::RenderTextureLayout layout) {
+    plume::RenderTextureBarrier barriers[2];
+    uint32_t count = 0;
+    for (Target *t : list)
+      if (t->layout != layout) {
+        barriers[count++] = plume::RenderTextureBarrier(t->texture.get(), layout);
+        t->layout = layout;
+      }
+    if (count)
+      s.command_list->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, barriers, count);
+  };
+  constexpr auto kWrite = plume::RenderTextureLayout::COLOR_WRITE, kRead = plume::RenderTextureLayout::SHADER_READ;
+  to({&n.in}, kWrite);
+  Draw(s, n.in.framebuffer.get(), n.pipeline[0].get(), n.width * 2, n.height * 2, seen);
+  to({&n.in}, kRead);
+  Push push{};
+  push.size[0] = 0.5f / float(n.width);
+  push.size[1] = 0.5f / float(n.height);
+  push.color = push.depth = n.in.slot;
+  to({&n.value[0][0], &n.value[0][1]}, kWrite);
+  Draw(s, n.pair[0].get(), n.pipeline[1].get(), n.width, n.height, push);
+  to({&n.value[0][0], &n.value[0][1]}, kRead);
+  push.size[0] = 1.0f / float(n.width);
+  push.size[1] = 1.0f / float(n.height);
+  push.color = n.value[0][0].slot;
+  push.depth = n.value[0][1].slot;
+  to({&n.value[1][0], &n.value[1][1]}, kWrite);
+  Draw(s, n.pair[1].get(), n.pipeline[2].get(), n.width, n.height, push);
+  to({&n.value[1][0], &n.value[1][1]}, kRead);
+  push.color = n.value[1][0].slot;
+  push.depth = n.value[1][1].slot;
+  to({&n.answer}, kWrite);
+  Draw(s, n.answer.framebuffer.get(), n.pipeline[3].get(), n.width, n.height, push);
+  to({&n.answer}, kRead);
+  return n.answer.slot;
+}
+
 // The last frame's place of this frame's pixels, and the shift and size of the 3D. false: no such last frame.
 bool Reproject(Push &push, uint32_t width, uint32_t height) {
   push.rows[0][3] = g_shift[0];
@@ -342,6 +471,7 @@ void NewFrameLocked() {
   if (enlarged && !g_enlarge) {
     for (Target &t : g_pass.history)
       t.Release();
+    g_steer.Release();
     g_pass.history_valid = false;
   }
   if (!g_on) {
@@ -363,9 +493,9 @@ void NewFrameLocked() {
   g_shift[1] = g_enlarge ? float(Halton(i, 3) - 0.5) : 0.0f;
   Counts &c = g_counts;
   if (++c.frames == 1800) {
-    RGPU_INFO("[temporal] 1800 frames: {} put together ({} without a history, {} camera cuts), {} without a camera, {} "
+    RGPU_INFO("[temporal] 1800 frames: {} put together ({} with the network, {} without a history, {} camera cuts), {} without a camera, {} "
               "with the depth written after the scene, {} draws with another view's camera; a frame: {:.0f} draws shifted ({:.0f} in smaller buffers), {:.0f} over the whole picture not",
-              c.resolved, c.fresh, c.cuts, c.no_camera, c.depth_written, c.other_view, double(c.shifted) / c.frames, double(c.shifted_small) / c.frames,
+              c.resolved, c.net, c.fresh, c.cuts, c.no_camera, c.depth_written, c.other_view, double(c.shifted) / c.frames, double(c.shifted_small) / c.frames,
               double(c.others) / c.frames);
     c = {};
   }
@@ -376,7 +506,7 @@ void ShiftLocked(plume::RenderViewport &viewport, HostSurface *depth, uint32_t f
                  const uint8_t *c8, const uint8_t *c12) {
   // The whole of a 16:9 target (the shadow maps and the reflections are square or tall).
   if (std::abs(viewport.width - float(full_width)) > 0.5f || std::abs(viewport.height - float(full_height)) > 0.5f ||
-      std::abs(viewport.x) > 0.01f || std::abs(viewport.y) > 0.01f ||
+      std::abs(viewport.x) > 0.51f || std::abs(viewport.y) > 0.51f ||  // half a pixel: banjo_renut_half_pixel_offset's
       std::abs(double(full_width) * 9.0 / (double(full_height) * 16.0) - 1.0) > 0.02)
     return;
   // Clip w is minus the view's z in every row of a perspective camera's pair.
@@ -491,7 +621,16 @@ uint32_t ResolveLocked(uint32_t source_slot, uint32_t width, uint32_t height, ui
   }
   if (count)
     cmd->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, barriers, count);
-  Draw(s, fresh.framebuffer.get(), p.pipeline.get(), out_width, out_height, push);
+  // The network has nothing to say without a last picture.
+  const bool net = history && REXCVAR_GET(gtav_temporal_net) && MakeSteer(s, out_width, out_height);
+  if (net) {
+    static const uint32_t kNetLabel = gpu_profile::Label("temporal network");
+    gpu_profile::Mark(s, kNetLabel);
+    push.flags |= RunSteer(s, push) << 8;
+    gpu_profile::Mark(s, kLabel);
+    ++g_counts.net;
+  }
+  Draw(s, fresh.framebuffer.get(), net ? g_steer.pipeline[4].get() : p.pipeline.get(), out_width, out_height, push);
   const plume::RenderTextureBarrier read(fresh.texture.get(), plume::RenderTextureLayout::SHADER_READ);
   cmd->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, &read, 1);
   fresh.layout = plume::RenderTextureLayout::SHADER_READ;

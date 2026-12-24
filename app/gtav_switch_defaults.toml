@@ -213,6 +213,7 @@ banjo_renut_dynamic_docked_high = 1080
 banjo_renut_dynamic_steps = 7
 banjo_renut_dynamic_gpu_ms = 26
 banjo_renut_dynamic_up_s = 6.0
+banjo_renut_dynamic_down_s = 2.0  # GTAVSWITCH360: sooner down, for a steady frame rate
 # GTAVSWITCH360 (2026-12-15): LSFG frame generation, 30 real -> 60 shown, Performance network. It runs only when
 # the converter put the shaders made from the player's own Lossless.dll in sdmc:/switch/gtav-nx/lsfg/Cache; without
 # them the game shows its real frames only.
