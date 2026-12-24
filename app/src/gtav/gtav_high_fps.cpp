@@ -20,6 +20,7 @@
 #include "gtav_high_fps.h"
 
 #include "gtav_clocks.h"
+#include "gtav_draw_hold.h"
 #include "gtav_settings.h"
 #include "renut_engine/perf/frame_stats.h"
 
@@ -372,6 +373,7 @@ void BeforeGameLimiter(uint8_t* base) {
   int cap = BlurFrameCapNow();
   gtav::ClocksForMode(cap);
   gtav::ClocksFrame(frame_ms);
+  gtav::hold::Frame(frame_ms);
   gtav::settings::ApplyPicture();
   ProfileGpu(frame_ms);
   if (!Bench(now, frame_ms, wait_ms)) {

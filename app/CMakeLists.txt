@@ -244,6 +244,8 @@ set(RENUT_SOURCES
     src/gtav/gtav_cheats.cpp
     src/gtav/gtav_cutscene_audio_watch.cpp
     src/gtav/gtav_density.cpp
+    src/gtav/gtav_draw_hold.cpp
+    src/gtav/gtav_time_step.cpp
     src/gtav/gtav_native_rewrites.cpp
     src/gtav/gtav_pool_list_lock.cpp
     src/gtav/gtav_traversal_polls.cpp

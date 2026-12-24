@@ -27,6 +27,7 @@
 #include "renut_engine/gpu/banjo_renut_select.h"
 #include <rex/types.h>
 
+#include "gtav/gtav_draw_hold.h"
 #include "renut_engine/gpu/guest/command_buffers.h"
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/d3d/d3d_native.h"
@@ -302,12 +303,37 @@ void Resolve(u32 device, u32 flags, const ClearRect *rect, u32 dest_texture, i32
   // the texture not noted yet (three saves of four in F3NX's logs). Nothing while the key is off.
   if (dest_texture && dest_level == 0 && dest_slice == 0)
     NoteResolvedTextureVa(dest_texture);
-  if (IsRecordingCommandBuffer(device)) {
-    RecordResolve(device, flags, rect, dest_texture, dest_x, dest_y, dest_level, dest_slice,
-                  has_color ? color : nullptr, clear_z, clear_stencil);
-  } else if (Active()) {
-    QueueResolve(device, flags, rect, dest_texture, dest_x, dest_y, dest_level, dest_slice,
-                 has_color ? color : nullptr, clear_z, clear_stencil);
+  const auto host = [&](u32 f, const ClearRect *r, i32 x, i32 y) {
+    if (IsRecordingCommandBuffer(device)) {
+      RecordResolve(device, f, r, dest_texture, x, y, dest_level, dest_slice,
+                    has_color ? color : nullptr, clear_z, clear_stencil);
+    } else if (Active()) {
+      QueueResolve(device, f, r, dest_texture, x, y, dest_level, dest_slice,
+                   has_color ? color : nullptr, clear_z, clear_stencil);
+    }
+  };
+  // GTA V (gtav_draw_hold.cpp): the sun shadow target with layers that were not drawn: only the drawn 640x640 layers are
+  // resolved, neighbours in one, and the texture keeps the others. A held layer was cleared and
+  // not drawn, so a resolve that clears afterwards has nothing to do there.
+  constexpr i32 kLayer = 640;
+  const bool depth_source = (flags & 7u) == 4u;
+  const u32 strips = depth_source && dest_texture ? gtav::hold::ResolveStrips() : 0;
+  const bool whole = !rect || (rect->x1 == 0 && rect->y1 == 0 && rect->x2 == kLayer && rect->y2 == 4 * kLayer);
+  if ((strips & 0xF) && whole && dest_x == 0 && dest_y == 0) {
+    for (i32 from = 0; from < 4;) {
+      if (strips >> from & 1) {
+        ++from;
+        continue;
+      }
+      i32 to = from + 1;
+      while (to < 4 && !(strips >> to & 1)) ++to;
+      const ClearRect part{0, from * kLayer, kLayer, to * kLayer};
+      host(flags, &part, 0, from * kLayer);
+      from = to;
+    }
+    gtav::hold::NoteSplit();
+  } else {
+    host(flags, rect, dest_x, dest_y);
   }
   native::Resolve(native::DeviceAt(device), flags, dest_texture, clear_z, clear_stencil,
                   parameters);

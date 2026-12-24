@@ -29,6 +29,11 @@ Ports 505-508 (2026-12-02) take their changes from BanhMi93P's dmc_devil-nx v1.0
 
 Ports 509-510 (2026-12-02) take their changes from ssasr-nx (Sonic & SEGA All-Stars Racing's Switch port, GPL-3.0), and the installer's matching commit from ssasr-nx-installer; docs/ultimate-fixes.md credits each.
 
+The held shadow layers (`app/src/gtav/gtav_draw_hold.cpp`) and the even time step (`app/src/gtav/gtav_time_step.cpp`)
+(2026-12-24) are this repository's own code after ideas from [LARecomp](https://github.com/mzzvxm/larecomp) (Midnight Club:
+Los Angeles recompiled, Copyright the LARecomp authors; GPL-3.0-only with additional terms under section 7): its cascade
+schedule and its frame pacing. No code taken.
+
 The Horizon (Switch) layer added to `sdk/` is under the SDK's BSD-3-Clause license, and the changes in `shaders/` and
 `app/thirdparty/reblue-XenosRecomp` under XenosRecomp's MIT license, so they can be reused by other ports. The rest of
 this repository (`app/`, `tools/`, `docs/`) is GPL-3.0 (`LICENSE`).
