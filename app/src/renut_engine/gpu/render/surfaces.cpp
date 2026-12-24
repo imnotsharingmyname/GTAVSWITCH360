@@ -165,6 +165,10 @@ struct UiTarget {
 // The composite's target's, and (made when a draw after the composite tests depth: the menus' 3D icons) the depth
 // target's bound with it.
 UiTarget g_ui, g_ui_depth;
+// GTAVSWITCH360 (2026-12-24): the depth target of the size used before. The game takes two in turns every frame (the
+// minimap's 768x768 and the picture's 1920x1080), and each was made anew for the other (28 textures a second and a line of
+// log for each).
+UiTarget g_ui_depth_spare;
 struct UiTwin {
   UiTarget target;
   uint64_t phase = 0;
@@ -302,7 +306,7 @@ uint64_t g_sasrt_table_epoch = 1;
 void RetireTarget(HostSurface &surface) {
   ++g_sasrt_table_epoch;  // sasrt-nx (2026-11-09, sasrt_rt_restore_candidates; port 54)
   // banjo-nx (2026-10-21, internal resolution): the composite's target goes, and its UI target with it.
-  for (UiTarget *u : {&g_ui, &g_ui_depth}) {
+  for (UiTarget *u : {&g_ui, &g_ui_depth, &g_ui_depth_spare}) {
     if (&surface == u->scene) {
       u->scene = nullptr;
       u->redirect = false;
@@ -637,7 +641,8 @@ void RetireIdleTargetsLocked(bool emergency = false) {
       limit = emergency ? 4 : stale;
     if (g_sasrt_frames - surface->sasrt_used_frame < uint64_t(limit))
       continue;
-    if (surface.get() == g_ui.scene || surface.get() == g_ui_depth.scene)
+    if (surface.get() == g_ui.scene || surface.get() == g_ui_depth.scene ||
+        surface.get() == g_ui_depth_spare.scene)
       continue;
     bytes += target_bytes;
     RetireTarget(*surface);
@@ -823,6 +828,28 @@ void LatchResolutionScaleLocked() {
     // at its end; 720 is the smaller set, at the 1x code both modes use).
     const int mode = docked ? 1 : 0;
 #if defined(PLUME_DEKO3D)
+    // GTAVSWITCH360 (2026-12-24): the pictures put together over the frames (gtav_picture 4 and 5) keep their sharpness
+    // at fewer lines, so they get a range of their own, against their own budget (gtav_high_fps.cpp).
+    static bool temporal_was = false, temporal_start = false;
+    if (const bool temporal_now = temporal::DynamicOn(); temporal_now != temporal_was) {
+      static int32_t steps[2][kMaxDynamicSteps];
+      static int counts[2];
+      static constexpr int32_t kOwn[] = {432, 468, 504, 540, 576, 612, 648, 720};
+      static_assert(std::size(kOwn) <= size_t(kMaxDynamicSteps));
+      for (int m = 0; m < 2; ++m) {
+        if (temporal_now) {
+          std::copy(std::begin(g_dynamic_steps[m]), std::end(g_dynamic_steps[m]), steps[m]);
+          counts[m] = g_dynamic_count[m];
+          std::copy(std::begin(kOwn), std::end(kOwn), g_dynamic_steps[m]);
+          g_dynamic_count[m] = int(std::size(kOwn));
+        } else {
+          std::copy(std::begin(steps[m]), std::end(steps[m]), g_dynamic_steps[m]);
+          g_dynamic_count[m] = counts[m];
+        }
+      }
+      temporal_was = temporal_now;
+      temporal_start = true;
+    }
     const bool mode_on = heights.dynamic[mode] && DynamicModeOn(docked);  // rr6-nx (2026-11-22): the mode's switch, now
 #else
     const bool mode_on = heights.dynamic[mode];
@@ -838,7 +865,12 @@ void LatchResolutionScaleLocked() {
     seen[mode] = true;
     was_on[mode] = mode_on;
     g_dynamic_active.store(count, std::memory_order_relaxed);
-    if ((mode_changed || !dynamic_started || switched_on) && count) {
+#if !defined(PLUME_DEKO3D)
+    constexpr bool temporal_was = false;
+    bool temporal_start = false;
+#endif
+    if ((mode_changed || !dynamic_started || switched_on || temporal_start) && count) {
+      temporal_start = false;
       const bool first_start = !dynamic_started;
       dynamic_started = true;
       // the 720 end, or (sasrt-nx, 2026-11-09; port 52) the step nearest below 720 for a range without it
@@ -853,7 +885,7 @@ void LatchResolutionScaleLocked() {
       // targets were. A change of mode keeps the 720 start (night_gpu2: docking mid-game with the heap at its end).
       if (first_start && docked && DockedStartTop())
         start = count - 1;
-      g_dynamic_step = start;
+      g_dynamic_step = temporal_was ? std::min(3, count - 1) : start;  // 540 lines
     }
     ++g_latches;
 #if defined(PLUME_DEKO3D)
@@ -901,7 +933,7 @@ void LatchResolutionScaleLocked() {
   }
 #endif
   // The frame's redirect to the UI target ends with it.
-  for (UiTarget *u : {&g_ui, &g_ui_depth}) {
+  for (UiTarget *u : {&g_ui, &g_ui_depth, &g_ui_depth_spare}) {
     if (u->redirect) {
       u->redirect = false;
       ++g_surface_epoch;
@@ -2075,7 +2107,17 @@ HostSurface *UiSurfaceLocked(HostSurface *scene) {
 }
 
 HostSurface *UiDepthSurfaceLocked(HostSurface *scene_depth) {
-  return scene_depth && scene_depth->depth ? MakeUiTarget(g_ui_depth, scene_depth) : nullptr;
+  if (!scene_depth || !scene_depth->depth)
+    return nullptr;
+  const HostSurface *ui = g_ui_depth.surface.get();
+  if (ui && ui->texture && !(ui->scale == g_ui_scale && ui->width == scene_depth->width &&
+                             ui->height == scene_depth->height && ui->format == scene_depth->format &&
+                             ui->samples == scene_depth->samples)) {
+    std::swap(g_ui_depth, g_ui_depth_spare);  // MakeUiTarget keeps it if it fits, else makes it anew
+    g_ui_depth.redirect = g_ui_depth_spare.redirect = false;
+    ++g_surface_epoch;
+  }
+  return MakeUiTarget(g_ui_depth, scene_depth);
 }
 
 HostSurface *GetHostSurfaceSlow(u32 surface_va, const d3d::SurfaceDesc *desc) {
@@ -2296,7 +2338,7 @@ HostSurface *SurfaceByGenerationLocked(uint64_t generation) {
   for (const auto &[key, surface] : g_targets)
     if (surface && surface->texture && surface->generation == generation)
       return surface.get();
-  for (const UiTarget *u : {&g_ui, &g_ui_depth})  // banjo-nx (2026-10-21): the UI targets are no view's
+  for (const UiTarget *u : {&g_ui, &g_ui_depth, &g_ui_depth_spare})  // banjo-nx (2026-10-21): the UI targets are no view's
     if (u->surface && u->surface->texture && u->surface->generation == generation)
       return u->surface.get();
   return nullptr;
@@ -2313,7 +2355,7 @@ void SurfaceMemoryLocked(size_t &targets, uint64_t &bytes) {
     bytes += uint64_t(surface->scale.Size(surface->width)) * surface->scale.Size(surface->height) *
              texel * surface->samples;
   }
-  for (const UiTarget *u : {&g_ui, &g_ui_depth}) {  // banjo-nx (2026-10-21)
+  for (const UiTarget *u : {&g_ui, &g_ui_depth, &g_ui_depth_spare}) {  // banjo-nx (2026-10-21)
     if (const HostSurface *ui = u->surface.get(); ui && ui->texture) {
       ++targets;
       bytes += uint64_t(ui->scale.Size(ui->width)) * ui->scale.Size(ui->height) *

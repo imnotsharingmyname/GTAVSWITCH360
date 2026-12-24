@@ -41,6 +41,9 @@
 REXCVAR_DEFINE_BOOL(gtav_temporal, false, "GTAV",
                     "EXPERIMENTAL: the 3D picture enlarged with the frames before it (camera motion from the depth), "
                     "instead of SMAA and FSR 1. Set by gtav_picture = 4 and 5");
+REXCVAR_DEFINE_BOOL(gtav_temporal_dynamic, true, "GTAV",
+                    "gtav_picture 4 and 5: the 3D between 432 and 720 lines by the GPU's time a frame (false: "
+                    "gtav_temporal_height lines always)");
 REXCVAR_DEFINE_BOOL(gtav_frame_motion, false, "GTAV",
                     "EXPERIMENTAL: the generated frame between two real ones made from the camera's own motion, at the "
                     "display's full size, instead of LSFG's search for motion in the finished pictures");
@@ -157,7 +160,7 @@ float g_shift[2] = {};
 // For the log, a minute at a time.
 struct Counts {
   uint32_t frames = 0, resolved = 0, fresh = 0, no_camera = 0, depth_written = 0, cuts = 0, other_view = 0;
-  uint64_t shifted = 0, others = 0;
+  uint64_t shifted = 0, shifted_small = 0, others = 0;
 } g_counts;
 
 double Halton(uint32_t i, uint32_t base) {
@@ -344,15 +347,15 @@ void NewFrameLocked() {
   Counts &c = g_counts;
   if (++c.frames == 1800) {
     RGPU_INFO("[temporal] 1800 frames: {} put together ({} without a history, {} camera cuts), {} without a camera, {} "
-              "with the depth written after the scene, {} draws with another view's camera; a frame: {:.0f} draws shifted, {:.0f} over the whole picture not",
-              c.resolved, c.fresh, c.cuts, c.no_camera, c.depth_written, c.other_view, double(c.shifted) / c.frames,
+              "with the depth written after the scene, {} draws with another view's camera; a frame: {:.0f} draws shifted ({:.0f} in smaller buffers), {:.0f} over the whole picture not",
+              c.resolved, c.fresh, c.cuts, c.no_camera, c.depth_written, c.other_view, double(c.shifted) / c.frames, double(c.shifted_small) / c.frames,
               double(c.others) / c.frames);
     c = {};
   }
 }
 
 void ShiftLocked(plume::RenderViewport &viewport, HostSurface *depth, uint32_t full_width, uint32_t full_height,
-                 const float depth_remap[2], uint32_t vertices, const uint8_t *c0, const uint8_t *c4,
+                 float part, const float depth_remap[2], uint32_t vertices, const uint8_t *c0, const uint8_t *c4,
                  const uint8_t *c8, const uint8_t *c12) {
   // The whole of a 16:9 target (the shadow maps and the reflections are square or tall).
   if (std::abs(viewport.width - float(full_width)) > 0.5f || std::abs(viewport.height - float(full_height)) > 0.5f ||
@@ -374,7 +377,8 @@ void ShiftLocked(plume::RenderViewport &viewport, HostSurface *depth, uint32_t f
     ++g_counts.others;
     return;
   }
-  if (!g_now.valid && vertices >= 60) {
+  const bool whole = part > 0.99f && part < 1.01f;  // else a smaller buffer of the same view (640x360)
+  if (whole && !g_now.valid && vertices >= 60) {
     const Matrix world_view = Read(c4), clip = Read(c8), eye = Read(c12);
     Matrix view, back;
     if (Invert(world_view, back) && Invert(eye, view)) {
@@ -416,15 +420,15 @@ void ShiftLocked(plume::RenderViewport &viewport, HostSurface *depth, uint32_t f
   const bool remap = depth_remap[0] != 0.0f;
   const float a = range * (remap ? depth_remap[0] : 1.0f);
   const float b = viewport.minDepth + range * (remap ? depth_remap[1] : 0.0f);
-  if (std::abs(a) > 0.5f) {  // the scene's own range, not a slice kept for the sky or the hands
+  if (whole && std::abs(a) > 0.5f) {  // the scene's own range, not a slice kept for the sky or the hands
     g_depth_scale = 1.0f / a;
     g_depth_offset = -b / a;
     g_depth = depth;
     g_depth_writes = depth->writes;
   }
-  viewport.x += g_shift[0];
-  viewport.y += g_shift[1];
-  ++g_counts.shifted;
+  viewport.x += g_shift[0] * part;  // the same part of the picture in a smaller buffer
+  viewport.y += g_shift[1] * part;
+  ++(whole ? g_counts.shifted : g_counts.shifted_small);
 }
 
 uint32_t ResolveLocked(uint32_t source_slot, uint32_t width, uint32_t height, uint32_t out_width, uint32_t out_height) {
@@ -481,6 +485,8 @@ uint32_t ResolveLocked(uint32_t source_slot, uint32_t width, uint32_t height, ui
   g_counts.fresh += !history;
   return fresh.slot;
 }
+
+bool DynamicOn() { return REXCVAR_GET(gtav_temporal) && REXCVAR_GET(gtav_temporal_dynamic); }
 
 bool FrameMotionOn() { return REXCVAR_GET(gtav_frame_motion) && !g_generator.failed; }
 

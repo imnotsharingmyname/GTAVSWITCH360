@@ -57,6 +57,19 @@ REXCVAR_DEFINE_BOOL(gtav_gpu_profile_once, true, "GTAV",
                     "Logs the GPU's time by kind of work, then by pixel shader, once for each picture (gtav_picture), after "
                     "20 s of play in it (renut_gpu_profile, banjo_renut_diag_gpu_shaders)");
 REXCVAR_DECLARE(int32_t, gtav_picture);
+REXCVAR_DECLARE(bool, gtav_frame_motion);
+REXCVAR_DECLARE(bool, gtav_temporal);
+REXCVAR_DEFINE_INT32(gtav_frame_generation, 0, "GTAV",
+                     "Frame generation in any mode: 30 real frames a second shown as 60. 0 = off, 1 = Lossless Scaling's, "
+                     "2 (EXPERIMENTAL) = from the camera's motion (gtav_frame_motion)")
+    .range(0, 2);
+REXCVAR_DEFINE_INT32(gtav_temporal_battery_us, 23000, "GTAV",
+                     "gtav_picture 4 and 5: the GPU's time a frame in microseconds that the 3D's lines aim at on battery "
+                     "in the modes above 30 fps (23000: a little over 40 fps)")
+    .range(8000, 40000);
+REXCVAR_DEFINE_INT32(gtav_temporal_charging_us, 18000, "GTAV",
+                     "The same while charging (18000: a little over 50 fps)")
+    .range(8000, 40000);
 REXCVAR_DECLARE(bool, banjo_renut_diag_gpu_shaders);
 REXCVAR_DECLARE(double, renut_gpu_profile);
 REXCVAR_DEFINE_BOOL(gtav_auto_frame_gen, false, "GTAV",
@@ -160,6 +173,21 @@ double Battery() {
   if (ready && R_SUCCEEDED(psmGetRawBatteryChargePercentage(&percent))) return percent;
 #endif
   return -1;
+}
+
+bool Charging() {
+#if REX_PLATFORM_SWITCH
+  static uint32_t frames = 0;
+  static bool charging = false;
+  if (frames++ % 60 == 0) {
+    static const bool ready = R_SUCCEEDED(psmInitialize());
+    PsmChargerType type = PsmChargerType_Unconnected;
+    charging = ready && R_SUCCEEDED(psmGetChargerType(&type)) && type != PsmChargerType_Unconnected;
+  }
+  return charging;
+#else
+  return true;
+#endif
 }
 
 void Report(int index, std::vector<float>& ms, double waited) {
@@ -276,10 +304,11 @@ void Played(double frame_ms, double wait_ms, int cap) {
   double slow = 0;
   for (size_t i = n - low; i < n; ++i) slow += s[i];
   REXLOG_INFO("[minute] cap {}: {:.1f} real fps, 1 % low {:.1f}, median {:.1f} ms, {:.1f} ms a frame in the limiter; "
-              "frame generation {}, detail {:.1f}, battery {:.3f} %, picture {}",
+              "frame generation {}, detail {:.1f}, battery {:.3f} %{}, picture {}, GPU {:.1f} ms",
               cap, 1000.0 * double(n) / sum, 1000.0 * double(low) / slow, s[n / 2], waited / double(n),
               gtav::g_lsfg_hold_off.load(std::memory_order_relaxed) ? "off" : "on",
-              gtav::g_detail.load(std::memory_order_relaxed), Battery(), REXCVAR_GET(gtav_picture));
+              gtav::g_detail.load(std::memory_order_relaxed), Battery(), Charging() ? " charging" : "", REXCVAR_GET(gtav_picture),
+              renut::frame_stats::Get().gpu_ms);
   ms.clear();
   sum = waited = 0;
 }
@@ -344,7 +373,15 @@ void BeforeGameLimiter(uint8_t* base) {
   if (!Bench(now, frame_ms, wait_ms)) {
     const bool battery = cap == -4;
     const bool most = cap == -6;
-    if (cap == -3 || most) {
+    static int generation = 0;
+    if (const int want = REXCVAR_GET(gtav_frame_generation); want != generation) {
+      generation = want;
+      if (want) REXCVAR_SET(gtav_frame_motion, want == 2);
+      REXLOG_INFO("[frame generation] {}", want == 0 ? "switched off" : want == 1 ? "Lossless Scaling" : "camera motion");
+    }
+    if (generation) {  // whatever the mode: 30 real frames, each with one made between
+      Mode(30, PairsFit(now, frame_ms, wait_ms), false);
+    } else if (cap == -3 || most) {
       Auto(now, frame_ms, wait_ms);
     } else if (battery) {  // 30 real frames, nothing generated, less drawn where a scene is heavy
       Mode(30, false, false);
@@ -353,7 +390,15 @@ void BeforeGameLimiter(uint8_t* base) {
       g_gpu_budget_us.store(900000 / REXCVAR_GET(gtav_balanced_fps), std::memory_order_relaxed);  // 22.5 ms at 40
     } else {
       const bool fast = cap <= 0 || cap > 30;
-      Mode(0, !fast && PairsFit(now, frame_ms, wait_ms), fast);
+      Mode(0, false, fast);
+    }
+    if (REXCVAR_GET(gtav_temporal)) {
+      const int cap_mode = g_cap_now.load(std::memory_order_relaxed);
+      if (generation)
+        g_gpu_budget_us.store(24000, std::memory_order_relaxed);  // room for the frame between
+      else if (cap_mode == 0 || cap_mode > REXCVAR_GET(gtav_balanced_fps))
+        g_gpu_budget_us.store(Charging() ? REXCVAR_GET(gtav_temporal_charging_us) : REXCVAR_GET(gtav_temporal_battery_us),
+                              std::memory_order_relaxed);
     }
     const int cap_now = g_cap_now.load(std::memory_order_relaxed);
     Detail(battery || most || REXCVAR_GET(gtav_auto_detail), now, cap_now ? cap_now : cap, frame_ms, wait_ms, most);

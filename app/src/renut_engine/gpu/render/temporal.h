@@ -15,10 +15,11 @@ extern bool g_enlarge;  // gtav_temporal, this frame
 // Once a frame, where the frame's scales are latched.
 void NewFrameLocked();
 // The viewport of a draw, shifted by the frame's part of a pixel when it draws the scene through the game's camera.
+// part: the target's width against the whole picture's 1280 (640x360 buffers of the same view: 0.5).
 // c0, c4, c8, c12: the vertex shader's constants there, four big-endian registers each (RAGE's world, world-view,
 // world-view-projection and inverse view matrices).
 void ShiftLocked(plume::RenderViewport &viewport, HostSurface *depth, uint32_t full_width, uint32_t full_height,
-                 const float depth_remap[2], uint32_t vertices, const uint8_t *c0, const uint8_t *c4, const uint8_t *c8,
+                 float part, const float depth_remap[2], uint32_t vertices, const uint8_t *c0, const uint8_t *c4, const uint8_t *c8,
                  const uint8_t *c12);
 // The scene ('source_slot', width x height) into 'target' (out_width x out_height, 'format') through the history. The
 // history's slot now, to be sharpened from, or kInvalidDescriptor: nothing drawn. Leaves its own state bound.
@@ -28,6 +29,7 @@ uint32_t ResolveLocked(uint32_t source_slot, uint32_t width, uint32_t height, ui
 bool MotionLocked();
 // For the frames presented from now on: whether they go through GenerateLocked.
 void WantMotionLocked(bool wanted);
+bool DynamicOn();  // gtav_picture 4 and 5: the 3D's lines follow the GPU's time (surfaces.cpp)
 bool FrameMotionOn();  // gtav_frame_motion
 // The picture half way between two finished ones of this size, into 'target'. 'last_slot' is kInvalidDescriptor when
 // there is none: false. false: not drawn.

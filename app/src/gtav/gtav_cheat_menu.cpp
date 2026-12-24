@@ -90,12 +90,12 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
   mode.label = ru ? "Режим" : "Performance mode";
   mode.help = ru ? "Действует сразу и сохраняется. Максимум FPS и экономия батареи снижают детализацию в тяжёлых сценах."
                  : "Takes effect at once and is kept. Highest fps and Battery saver lower draw distance, shadows and "
-                   "traffic in heavy scenes. 30 fps doubles the frames with frame generation.";
+                   "traffic in heavy scenes, and give the most frames. Frame generation has its own row below.";
   mode.choices = {{ru ? "Максимум FPS (до 55)" : "Highest fps (up to 55)", "MaxFps", "\"MaxFps\""},
                   {ru ? "Производительность (до 55)" : "Performance (up to 55)", "Auto", "\"Auto\""},
                   {ru ? "Баланс (40)" : "Balanced (40)", "Balanced", "\"Balanced\""},
                   {ru ? "Экономия батареи (30)" : "Battery saver (30)", "Battery", "\"Battery\""},
-                  {ru ? "30 с генерацией кадров" : "30 fps + frame generation", "30", "\"30\""}};
+                  {ru ? "30 fps" : "30 fps", "30", "\"30\""}};
   rows.push_back(std::move(mode));
   if (rex::cvar::GetFlagInfo("gtav_picture")) {  // gtav_settings.cpp; applied by gtav_high_fps.cpp
     Setting picture;
@@ -104,8 +104,8 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
     picture.help = ru ? "1080p и чёткая 720p рисуют 3D в 720 строк всегда. Чёткая 720p - размер этого экрана, меньше работы. "
                         "Быстрая 720p снижает 3D до 432 строк."
                       : "Sharp 1080p and Sharp 720p always draw the 3D at 720 lines. Sharp 720p is this screen's own size, "
-                        "for less work. Fast 720p lowers the 3D to as little as 432 lines. The two tests build a sharp picture from "
-                        "several frames of 540 lines: watch for trails behind moving cars.";
+                        "for less work. Fast 720p lowers the 3D to as little as 432 lines. The two from frames build a sharp picture "
+                        "from several frames of 432 to 720 lines, aiming at 40 fps on battery and 50 charging.";
     picture.choices = {{ru ? "Чёткая 1080p" : "Sharp 1080p", "1", "1"},
                        {ru ? "Чёткая 720p" : "Sharp 720p", "2", "2"},
                        {ru ? "Быстрая 720p" : "Fast 720p", "3", "3"},
@@ -114,15 +114,16 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
                        {ru ? "Как в консоли" : "The console's mode", "0", "0"}};
     rows.push_back(std::move(picture));
   }
-  if (rex::cvar::GetFlagInfo("gtav_frame_motion")) {  // render/temporal.cpp
+  if (rex::cvar::GetFlagInfo("gtav_frame_generation")) {  // gtav_high_fps.cpp
     Setting frames;
-    frames.key = "gtav_frame_motion";
-    frames.label = ru ? "Генерация кадров" : "Generated frames";
-    frames.help = ru ? "Как делать промежуточные кадры, когда генерация включена (режим 30 с генерацией, Авто)."
-                     : "How the frames in between are made when frame generation runs (30 fps + frame generation, Auto). "
-                       "The test follows the camera's real motion at full sharpness.";
-    frames.choices = {{"Lossless Scaling", "false", "false"},
-                      {ru ? "Тест: по движению камеры" : "Test: camera motion", "true", "true"}};
+    frames.key = "gtav_frame_generation";
+    frames.label = ru ? "Генерация кадров" : "Frame generation";
+    frames.help = ru ? "30 настоящих кадров показываются как 60, в любом режиме. Отдыхает, пока игра не держит 30."
+                     : "Shows 30 real frames a second as 60, in any mode. It rests while the game cannot hold 30. Off is better "
+                       "when the game makes 40 or more by itself. The test follows the camera's real motion.";
+    frames.choices = {{ru ? "Выкл" : "Off", "0", "0"},
+                      {"Lossless Scaling", "1", "1"},
+                      {ru ? "Тест: по движению камеры" : "Test: camera motion", "2", "2"}};
     rows.push_back(std::move(frames));
   }
   if (rex::cvar::GetFlagInfo("gtav_mode_clocks")) {  // gtav_clocks.cpp

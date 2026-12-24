@@ -18488,9 +18488,9 @@ inline void SteadyCase(u32 k, uint64_t since, u32 slots = 0) {
   if (!targets.depth || viewport.screen_space || (vs->entry && !(vs->entry->floatConstants[0] & 0xF00u)) ||
       UiRedirectedLocked())
     return;
-  temporal::ShiftLocked(shifted, targets.depth, targets.scale.Size(targets.guest_width),
-                        targets.scale.Size(targets.guest_height), viewport.depth_remap, call.count,
-                        constants.Register(0), constants.Register(4), constants.Register(8), constants.Register(12));
+  // The size as grown for tiling: guest_height is one tile's (384 of 720), and the scene was never shifted by it.
+  temporal::ShiftLocked(shifted, targets.depth, targets.scale.Size(targets.width), targets.scale.Size(targets.height),
+                        float(targets.width) / 1280.0f, viewport.depth_remap, call.count, constants.Register(0), constants.Register(4), constants.Register(8), constants.Register(12));
 }
 
 // PushFloatConstants for a draw's vertex shader, and the shift for the viewport it sets later. In place of a call that was
@@ -30183,7 +30183,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
     SampleGridInheritLocked(surface);
   // sasrt-nx (2026-11-09, sasrt_gpu_diag_profile_vs; the fourth round): with the shaders' breakdown, each resolve's own
   // label: its source's size and format, colour or depth, and whether it clears after.
-  if (surface && ((banjo::renut_gpu::DiagGpuShadersOn() && SasrtProfileVsOn()) || gpu_profile::FrameDiagActive()) &&
+  if (surface && (banjo::renut_gpu::DiagGpuShadersOn() || gpu_profile::FrameDiagActive()) &&
       gpu_profile::Timed()) [[unlikely]] {
     static std::unordered_map<uint64_t, uint32_t> labels;
     const uint64_t k = uint64_t(surface->width) | uint64_t(surface->height) << 14 | uint64_t(int(surface->format)) << 28 |

@@ -29,6 +29,8 @@ REXCVAR_DEFINE_INT32(gtav_picture, 0, "GTAV",
     .range(0, 5);
 REXCVAR_DEFINE_INT32(gtav_temporal_height, 540, "GTAV", "gtav_picture 4 and 5: the 3D's lines").range(360, 720);
 REXCVAR_DECLARE(bool, gtav_temporal);
+REXCVAR_DECLARE(bool, gtav_temporal_dynamic);
+REXCVAR_DECLARE(bool, banjo_renut_dynamic_resolution_docked);
 REXCVAR_DECLARE(int32_t, banjo_renut_render_height_docked);
 REXCVAR_DECLARE(bool, banjo_renut_dynamic_resolution_handheld);
 REXCVAR_DECLARE(bool, gtav_sharpen_native);
@@ -82,7 +84,10 @@ void ApplyPicture() {
   static const int32_t docked_height = REXCVAR_GET(banjo_renut_render_height_docked);
   REXCVAR_SET(gtav_temporal, picture >= 4);
   REXCVAR_SET(banjo_renut_render_height_docked, picture == 4 ? REXCVAR_GET(gtav_temporal_height) : docked_height);
-  REXCVAR_SET(banjo_renut_dynamic_resolution_handheld, picture != 2 && picture != 5);
+  static const bool docked_dynamic = REXCVAR_GET(banjo_renut_dynamic_resolution_docked);
+  const bool own_range = REXCVAR_GET(gtav_temporal_dynamic);
+  REXCVAR_SET(banjo_renut_dynamic_resolution_docked, picture == 4 ? own_range : docked_dynamic);
+  REXCVAR_SET(banjo_renut_dynamic_resolution_handheld, picture == 5 ? own_range : picture != 2);
   REXCVAR_SET(gtav_sharpen_native, picture == 2);
   if (picture == 2) REXCVAR_SET(banjo_renut_render_height_handheld, 720);
   if (picture == 5) REXCVAR_SET(banjo_renut_render_height_handheld, REXCVAR_GET(gtav_temporal_height));
