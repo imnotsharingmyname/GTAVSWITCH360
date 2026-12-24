@@ -532,9 +532,10 @@ struct Job {
   uint32_t gens = 0;  // generated frames shown before the real one (0: not ready yet)
   int interval_gen = 1, interval_real = 1;
   double step_ns = 0;  // the measured real interval over gens + 1: each image's time on screen
+  bool own = false, show_real = true;  // gtav_frame_motion: one refresh each, at once; the real one only if it is due
   bool hold = false;  // r111's modes 2 / 3: the real image too keeps its step before the slot is freed (holds 25 / 20)
 };
-constexpr uint32_t kMaxGens = 1;  // x2 only (r101-r102's x3 removed 2026-12-08)
+constexpr uint32_t kMaxGens = kMaxGenerated;  // LSFG itself: x2 only (r101-r102's x3 removed 2026-12-08)
 
 struct State {
   // Renut's queue (the thread that owns it at the present).
@@ -603,6 +604,7 @@ void Submit(DkQueue queue, DkCmdBuf cmd) {
 
 void PresentWorker() {
   State &st = g_state;
+  uint32_t unshown = 0;  // gtav_frame_motion: real frames that fell between two refreshes, for the overlay's real rate
   for (;;) {
     Job job;
     {
@@ -650,11 +652,11 @@ void PresentWorker() {
           ov_start = t;
         if (t - ov_start >= 1000000000ull) {
           const double s = double(t - ov_start) / 1e9;
-          g_overlay_real_x10.store(uint32_t(ov_real * 10.0 / s + 0.5), std::memory_order_relaxed);
+          g_overlay_real_x10.store(uint32_t((ov_real + unshown) * 10.0 / s + 0.5), std::memory_order_relaxed);
           g_overlay_shown_x10.store(uint32_t(ov_all * 10.0 / s + 0.5), std::memory_order_relaxed);
           g_overlay_ns.store(t, std::memory_order_release);
           ov_start = t;
-          ov_real = ov_all = 0;
+          ov_real = ov_all = unshown = 0;
         }
       }
       if (!start)
@@ -672,6 +674,8 @@ void PresentWorker() {
     };
     for (uint32_t g = 0; g < job.gens; ++g) {
       show(st.disp_gen[k][g]->image, job.interval_gen, true);
+      if (job.own)
+        continue;  // the display's refreshes space them
       // prototype-nx (2026-12-05, the user: "the fps stop doubling under 30"): under 30 real the half interval falls
       // between two refreshes and the swap interval rounds it down to one, so the generated frame stayed 16.7 ms and the
       // real one the rest (22 real: 16.7 + 28.8 ms, which reads as 22, not 44). The next image waits here until its
@@ -681,7 +685,9 @@ void PresentWorker() {
       while (NowNs() < until)
         svcSleepThread(int64_t(std::min<uint64_t>(until - NowNs(), 1000000)));
     }
-    show(st.disp_real[k]->image, job.interval_real, false);
+    unshown += !job.show_real;
+    if (job.show_real)
+      show(st.disp_real[k]->image, job.interval_real, false);
     if (job.hold) {  // r111: the real image its share too, so the slots' backpressure holds the game at 25 / 20
       const uint64_t until = NowNs() + uint64_t(std::max(0.0, job.step_ns - 2e6));
       while (NowNs() < until)
@@ -761,7 +767,13 @@ void Drain() {
   st.last_ns = 0;
 }
 
-void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const DkImage *generated, bool own) {
+uint32_t Waiting() {
+  std::lock_guard lock(g_state.mutex);
+  return uint32_t(g_state.jobs.size());
+}
+
+void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const Generated &generated) {
+  const bool own = generated.own;
   State &st = g_state;
   DkDevice dev = swap->device->dk;
   DkQueue queue = swap->device->queue;
@@ -791,10 +803,14 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const DkImag
     for (uint32_t j = 0; j < 2; ++j) {
       st.disp_real[j] = std::make_unique<OwnImage>(dev, ow, oh, format);
       for (uint32_t g = 0; g < kMaxGens; ++g)
-        st.disp_gen[j][g] = std::make_unique<OwnImage>(dev, ow, oh, format);
+        st.disp_gen[j][g].reset();
     }
     st.disp_format = format;
   }
+  // Slot k is idle on the CPU, and the GPU's copies out of it are only waited for on images that stay: made once.
+  for (uint32_t g = 0; g < (own ? std::max(1u, generated.count) : 1u); ++g)
+    if (!st.disp_gen[k][g])
+      st.disp_gen[k][g] = std::make_unique<OwnImage>(dev, ow, oh, format);
 
   // The generator for this output.
   const uint32_t max_h = uint32_t(REXCVAR_GET(gtav_lsfg_max_height));
@@ -843,13 +859,14 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const DkImag
   if (st.done_used[k])
     dkQueueWaitFence(queue, &st.done[k]);  // the present queue copied the slot's last images out
   dkCmdBufBarrier(st.cmd, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_L2Cache);
-  Copy(st.cmd, real, st.disp_real[k]->image, ow, oh);
+  if (!own || generated.real)
+    Copy(st.cmd, real, st.disp_real[k]->image, ow, oh);
   bool ready = false;
   bool dumping = false;
   if (own) {
-    ready = generated != nullptr;
-    if (ready)
-      Copy(st.cmd, *generated, st.disp_gen[k][0]->image, ow, oh);
+    ready = generated.count != 0;
+    for (uint32_t g = 0; g < generated.count; ++g)
+      Copy(st.cmd, *generated.images[g], st.disp_gen[k][g]->image, ow, oh);
   } else if (st.gen) {
     Blit(st.cmd, real, ow, oh, st.gen->Input(), gw, gh);
     const uint32_t phase_now = st.gen->Phase();
@@ -912,15 +929,17 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const DkImag
   constexpr double kRefreshNs = 1e9 / 60.0;
   Job job;
   job.k = k;
-  job.gens = !ready ? 0u : own ? 1u : std::min(st.gen->GeneratedCount(), kMaxGens);
+  job.own = own;
+  job.show_real = !own || generated.real;
+  job.gens = !ready ? 0u : own ? generated.count : std::min(st.gen->GeneratedCount(), kMaxGens);
   job.interval_real = 1;
   // r111: modes 2 / 3 hold the real frames at 25 / 20 (40 / 50 ms a pair); mode 1 as before (the refreshes hold 30).
   const int mode_now = REXCVAR_GET(gtav_lsfg_mode);
   const double hold_ns = mode_now == 2 ? 1e9 / 25.0 : mode_now == 3 ? 1e9 / 20.0 : 0.0;
   static const bool low_latency = REXCVAR_GET(gtav_lsfg_low_latency);
-  job.hold = hold_ns > 0 && !low_latency;  // low latency: the game's limiter holds them (Planned)
+  job.hold = hold_ns > 0 && !low_latency && !own;  // low latency: the game's limiter holds them (Planned)
   job.step_ns = std::max(st.real_ema_ns, hold_ns) / double(job.gens + 1);
-  job.interval_gen = std::clamp(int(job.step_ns / kRefreshNs), 1, 4);  // down: the wait below does the rest
+  job.interval_gen = own ? 1 : std::clamp(int(job.step_ns / kRefreshNs), 1, 4);  // down: the wait below does the rest
   {
     std::lock_guard lock(st.mutex);
     st.busy[k] = true;
@@ -928,7 +947,7 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const DkImag
   }
   st.cv.notify_all();
   ++st.real;
-  st.shown += job.gens + 1;
+  st.shown += job.gens + (job.show_real ? 1u : 0u);
   if (!st.report_ns)
     st.report_ns = now;
   if (now - st.report_ns >= 10000000000ull) {

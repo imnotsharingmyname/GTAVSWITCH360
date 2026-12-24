@@ -458,6 +458,9 @@ function(renut_gpu_setup TARGET)
     renut_host_shader(${TARGET} ui_temporal_ps ps_6_0)  # GTAVSWITCH360 (render/temporal.cpp), and the next two
     renut_host_shader(${TARGET} ui_motion_ps ps_6_0)
     renut_host_shader(${TARGET} ui_frame_ps ps_6_0)
+    renut_host_shader(${TARGET} ui_luma_ps ps_6_0)
+    renut_host_shader(${TARGET} ui_flow_ps ps_6_0)
+    renut_host_shader(${TARGET} ui_flow_sum_ps ps_6_0)
     # Port 576: the geometry shaders read renut_interpolators.h (RENUT_INTERPOLATOR_TANGENT1), as XenosRecomp does.
     renut_host_shader(${TARGET} rectangle_list_gs gs_6_0 ../../../../../thirdparty/reblue-XenosRecomp/XenosRecomp/renut_interpolators.h)
     renut_host_shader(${TARGET} point_sprite_gs gs_6_0 ../../../../../thirdparty/reblue-XenosRecomp/XenosRecomp/renut_interpolators.h)

@@ -19,10 +19,17 @@ bool Active();
 void Drain();
 // The thread that owns Renut's queue, after the frame's submit: Renut's picture in 'real' (the swap chain's size and
 // format) through the generator to the present thread (colosia-nx's presentation).
-// GTAVSWITCH360 (2026-12-24, gtav_frame_motion): 'own': 'generated' is the frame between the last real one and this,
-// already drawn (null: none this time), and LSFG's chain does not run.
-void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const DkImage *generated = nullptr,
-                 bool own = false);
+// GTAVSWITCH360 (2026-12-24, gtav_frame_motion): 'own': LSFG's chain does not run; 'images' are already drawn, each shown
+// for one refresh, in order, then the real frame when 'real'.
+constexpr uint32_t kMaxGenerated = 2;
+struct Generated {
+  bool own = false, real = true;
+  uint32_t count = 0;
+  const DkImage *images[kMaxGenerated] = {};
+};
+void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real, const Generated &generated);
+// Frames handed over that the present thread is not done with.
+uint32_t Waiting();
 // GTAVSWITCH360 (2026-12-16): the images really presented over the last second, real and all (real + generated), for
 // the FPS overlay. false while LSFG has presented nothing for 2 s.
 bool OverlayFps(float &real, float &shown);

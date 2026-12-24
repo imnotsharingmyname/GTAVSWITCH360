@@ -84,57 +84,56 @@ void Rows(std::vector<Setting>& rows, int language_row, const std::string&) {
   const bool ru = language_row == kRussian;
   rows.clear();
   // Not a cheat: the menu's own Frame rate row was cleared with the rest, so the modes could not be chosen in the game.
+  // 2026-12-24 (the user): three profiles, 720p or 1080p, frame generation on or off; the rest only with gtav_debug_menu.
   // The menu applies it at once and writes it to gtav.toml when it closes.
   Setting mode;
   mode.key = "frame_cap";
-  mode.label = ru ? "Режим" : "Performance mode";
-  mode.help = ru ? "Действует сразу и сохраняется. Максимум FPS и экономия батареи снижают детализацию в тяжёлых сценах."
-                 : "Takes effect at once and is kept. Highest fps and Battery saver lower draw distance, shadows and "
-                   "traffic in heavy scenes, and give the most frames. Frame generation has its own row below.";
-  mode.choices = {{ru ? "Максимум FPS (до 55)" : "Highest fps (up to 55)", "MaxFps", "\"MaxFps\""},
-                  {ru ? "Производительность (до 55)" : "Performance (up to 55)", "Auto", "\"Auto\""},
-                  {ru ? "Баланс (40)" : "Balanced (40)", "Balanced", "\"Balanced\""},
-                  {ru ? "Экономия батареи (30)" : "Battery saver (30)", "Battery", "\"Battery\""},
-                  {ru ? "30 fps" : "30 fps", "30", "\"30\""}};
+  mode.label = ru ? "Профиль питания" : "Power profile";
+  mode.help = ru ? "Частоты, температура и разрешение 3D подбираются сами. Батарея: 30 fps, дольше всего. Баланс: 40 fps. "
+                   "Производительность: сколько получится, и от батареи тоже."
+                 : "Clock speeds, heat and the 3D resolution look after themselves. Battery: 30 fps, lasts longest. "
+                   "Balanced: 40 fps. Performance: as many as the console makes, on battery too.";
+  mode.choices = {{ru ? "Батарея" : "Battery", "Battery", "\"Battery\""},
+                  {ru ? "Баланс" : "Balanced", "Balanced", "\"Balanced\""},
+                  {ru ? "Производительность" : "Performance", "MaxFps", "\"MaxFps\""}};
+  const bool developer = REXCVAR_GET(gtav_debug_menu);
+  if (developer) {
+    mode.choices.push_back({"Auto (full detail)", "Auto", "\"Auto\""});
+    mode.choices.push_back({"30 fps", "30", "\"30\""});
+  }
   rows.push_back(std::move(mode));
   if (rex::cvar::GetFlagInfo("gtav_picture")) {  // gtav_settings.cpp; applied by gtav_high_fps.cpp
     Setting picture;
     picture.key = "gtav_picture";
-    picture.label = ru ? "Картинка" : "Picture";
-    picture.help = ru ? "1080p и чёткая 720p рисуют 3D в 720 строк всегда. Чёткая 720p - размер этого экрана, меньше работы. "
-                        "Быстрая 720p снижает 3D до 432 строк."
-                      : "Sharp 1080p and Sharp 720p always draw the 3D at 720 lines. Sharp 720p is this screen's own size, "
-                        "for less work. Fast 720p lowers the 3D to as little as 432 lines. The two from frames build a sharp picture "
-                        "from several frames of 432 to 720 lines, aiming at 40 fps on battery and 50 charging.";
-    picture.choices = {{ru ? "Чёткая 1080p" : "Sharp 1080p", "1", "1"},
-                       {ru ? "Чёткая 720p" : "Sharp 720p", "2", "2"},
-                       {ru ? "Быстрая 720p" : "Fast 720p", "3", "3"},
-                       {ru ? "Тест: 1080p из кадров" : "Test: 1080p from frames", "4", "4"},
-                       {ru ? "Тест: 720p из кадров" : "Test: 720p from frames", "5", "5"},
-                       {ru ? "Как в консоли" : "The console's mode", "0", "0"}};
+    picture.label = ru ? "Качество картинки" : "Picture quality";
+    picture.help = ru ? "720p - размер этого экрана, больше кадров. 1080p мельче сглаживает края, но требует больше работы."
+                      : "720p is this screen's own size and gives more frames. 1080p has slightly finer edges for more work.";
+    picture.choices = {{"720p", "5", "5"}, {"1080p", "4", "4"}};
+    if (developer) {
+      picture.choices.push_back({"Sharp 1080p (FSR 1)", "1", "1"});
+      picture.choices.push_back({"Sharp 720p", "2", "2"});
+      picture.choices.push_back({"Fast 720p", "3", "3"});
+      picture.choices.push_back({"The console's mode", "0", "0"});
+    }
     rows.push_back(std::move(picture));
   }
   if (rex::cvar::GetFlagInfo("gtav_frame_generation")) {  // gtav_high_fps.cpp
     Setting frames;
     frames.key = "gtav_frame_generation";
     frames.label = ru ? "Генерация кадров" : "Frame generation";
-    frames.help = ru ? "30 настоящих кадров показываются как 60, в любом режиме. Отдыхает, пока игра не держит 30."
-                     : "Shows 30 real frames a second as 60, in any mode. It rests while the game cannot hold 30. Off is better "
-                       "when the game makes 40 or more by itself. The test follows the camera's real motion.";
-    frames.choices = {{ru ? "Выкл" : "Off", "0", "0"},
-                      {"Lossless Scaling", "1", "1"},
-                      {ru ? "Тест: по движению камеры" : "Test: camera motion", "2", "2"}};
+    frames.help = ru ? "Плавнее движение: недостающие до 60 кадры достраиваются, при любой частоте игры. Управление чуть медленнее."
+                     : "Smoother motion: fills up to the screen's 60 from however many frames the game makes. The controls "
+                       "answer a little later.";
+    frames.choices = {{ru ? "Выкл" : "Off", "0", "0"}, {ru ? "Вкл" : "On", "2", "2"}};
+    if (developer) frames.choices.push_back({"Lossless Scaling", "1", "1"});
     rows.push_back(std::move(frames));
   }
-  if (rex::cvar::GetFlagInfo("gtav_mode_clocks")) {  // gtav_clocks.cpp
+  if (developer && rex::cvar::GetFlagInfo("gtav_mode_clocks")) {  // gtav_clocks.cpp
     Setting clocks;
     clocks.key = "gtav_mode_clocks";
-    clocks.label = ru ? "Частоты" : "Clock speeds";
-    clocks.help = ru ? "По режиму: Horizon OC получает частоты режима только для этой игры, не выше ваших. Свои: ваш профиль."
-                     : "Set by the mode: each mode gives Horizon OC its own clocks, for this game only. Battery saver runs "
-                       "coolest, Highest fps hottest. My own: your Horizon OC profile, as before.";
-    clocks.choices = {{ru ? "По режиму" : "Set by the mode", "true", "true"},
-                      {ru ? "Свои (Horizon OC)" : "My own (Horizon OC)", "false", "false"}};
+    clocks.label = "Clock speeds";
+    clocks.help = "Set by the profile, for this game only, or the player's own Horizon OC profile.";
+    clocks.choices = {{"Set by the profile", "true", "true"}, {"My own (Horizon OC)", "false", "false"}};
     rows.push_back(std::move(clocks));
   }
   rows.push_back(Row(ru, {"Teleport", "Телепорт"}, "gtav_cheat_teleport",

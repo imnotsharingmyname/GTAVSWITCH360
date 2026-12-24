@@ -1,6 +1,6 @@
-// GTAVSWITCH360 (2026-12-24, gtav_frame_motion; EXPERIMENTAL): the picture half way between two finished frames, at the
-// display's full size, from both of them and the camera's motion (ui_motion_ps.hlsl).
-//   Both frames moved half way agree nearly everywhere. Where they do not:
+// GTAVSWITCH360 (2026-12-24, gtav_frame_motion; EXPERIMENTAL): the picture at any moment between two finished frames, at the
+// display's full size, from both of them and the motion between them (ui_flow_sum_ps.hlsl).
+//   Both frames moved to that moment agree nearly everywhere. Where they do not:
 //   - what stays put on the screen (the HUD, the player's car) fits better unmoved: then unmoved
 //   - a side that brought the HUD along with the scene is left out
 // On nxup's test scenes with a HUD over them: 26 and 30 dB to the true picture; the last frame shown again 11 and 21.
@@ -8,7 +8,8 @@
 #define UTILITY_OWN_PUSH
 struct FramePush
 {
-    float4 unused[5];
+    float4 when;  // x: the moment, 0 the last frame, 1 the current one
+    float4 unused[4];
     uint current, last, motion, flags;  // flags: 1 no motion known: the current frame as it is
 };
 #include "utility.hlsli"
@@ -32,12 +33,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         return float4(current.SampleLevel(nearest, uv, 0).rgb, 1.0);
 
     // The motion belongs to the current frame's places: looked up again from where it says this one came from.
-    float2 m = motions.SampleLevel(nearest, uv, 0).rg * 0.5;
-    m = motions.SampleLevel(nearest, uv - m, 0).rg * 0.5;
-    const float2 at_a = uv - m, at_b = uv + m;
+    const float now = g_F.when.x;
+    float2 m = motions.SampleLevel(nearest, uv, 0).rg;
+    m = motions.SampleLevel(nearest, uv - m * (1.0 - now), 0).rg;
+    const float2 at_a = uv - m * (1.0 - now), at_b = uv + m * now;
     const float3 a = current.SampleLevel(smooth, at_a, 0).rgb;
     const float3 b = last.SampleLevel(smooth, at_b, 0).rgb;
-    const float3 both = (a + b) * 0.5;
+    const float3 both = lerp(b, a, now);
     const float moved_off = Luma(abs(a - b));
     [branch] if (moved_off < 0.02)
         return float4(both, 1.0);
@@ -45,7 +47,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     const float3 c = current.SampleLevel(nearest, uv, 0).rgb;
     const float3 d = last.SampleLevel(nearest, uv, 0).rgb;
     if (Luma(abs(c - d)) * 2.0 < moved_off)
-        return float4((c + d) * 0.5, 1.0);
+        return float4(lerp(d, c, now), 1.0);
 
     const bool in_a = all(at_a == saturate(at_a)), in_b = all(at_b == saturate(at_b));
     const bool still_a = Luma(abs(a - last.SampleLevel(smooth, at_a, 0).rgb)) < 0.01;

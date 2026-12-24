@@ -249,3 +249,6 @@ audio_xma_in_worker = 3
 
 input_xbox_layout = false
 input_menu_combo = "L+R+MINUS"
+
+# GTAVSWITCH360 (2026-12-24): which resolved depths the shaders read as bytes, in the 10 s lines (what may be skipped)
+sasrt_gpu_diag_depth_words = true

@@ -924,7 +924,7 @@ struct LsfgTarget {
   uint32_t slot = kInvalidDescriptor;
 };
 LsfgTarget g_lsfg_target;
-LsfgTarget g_lsfg_other, g_lsfg_generated;  // gtav_frame_motion: the last frame's, and the one between
+LsfgTarget g_lsfg_other, g_lsfg_generated[lsfg_present::kMaxGenerated];  // gtav_frame_motion: the last frame's, and those between
 std::chrono::steady_clock::time_point g_lsfg_last_time{};
 bool g_lsfg_last_valid = false;
 
@@ -954,12 +954,51 @@ bool MakeLsfgTargetLocked(VideoState &s, LsfgTarget &t, uint32_t width, uint32_t
   t.format = format;
   return t.framebuffer != nullptr;
 }
+// GTAVSWITCH360 (2026-12-24, gtav_frame_motion): which pictures the display's refreshes show, for any real frame rate. The
+// time between two real frames is 1; a refresh is 'step' of it. Each real frame gives the refreshes up to it: a moment
+// between it and the last one, or itself when a refresh falls on it (within 8 %), which also puts the count straight, so
+// 30 real frames are every second refresh and 20 every third. 40 real give 3 refreshes for 2 frames.
+struct Timeline {
+  double position = 0.0;     // the next refresh, 0 the last real frame, 1 the current one
+  double interval_ms = 0.0;  // the real frames', on average
+  uint32_t count = 0;        // moments to generate
+  float when[lsfg_present::kMaxGenerated] = {};
+  bool real = true;          // then the real frame itself
+
+  void Next(double ms, bool known) {
+    constexpr double kRefreshMs = 1000.0 / 60.0;
+    ms = std::clamp(ms, 5.0, 100.0);
+    interval_ms = interval_ms > 0.0 ? interval_ms * 0.85 + ms * 0.15 : ms;
+    // A little fewer pictures while the ones handed over still wait: they must never hold the game back.
+    const uint32_t waiting = lsfg_present::Waiting();
+    const double slower = waiting >= 2 ? 1.15 : waiting == 1 ? 1.02 : 1.0;
+    const double step = std::clamp(kRefreshMs / interval_ms * slower, 1.0 / double(lsfg_present::kMaxGenerated + 1), 1.0);
+    count = 0;
+    real = !known;
+    if (!known) {
+      position = step;
+      return;
+    }
+    while (position <= 1.08 && !real) {
+      if (position >= 0.92) {
+        real = true;
+        position = 1.0;
+      } else if (count < lsfg_present::kMaxGenerated) {
+        when[count++] = float(std::max(position, 0.0));
+      }
+      position += step;
+    }
+    position = std::clamp(position - 1.0, 0.0, 1.0);
+    if (!count && !real)
+      real = true;
+  }
+} g_timeline;
+
 struct StageLsfgArgs {
   plume::Deko3DSwapChain *swap_chain;
   const DkImage *image;
   plume::RenderCommandFence *fence;
-  const DkImage *generated;
-  bool own;
+  lsfg_present::Generated generated;
 };
 void StageLsfgCall(const void *a);
 
@@ -974,6 +1013,7 @@ void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
   const bool own = temporal::FrameMotionOn();
   const auto now = std::chrono::steady_clock::now();
   bool last_valid = own && g_lsfg_last_valid && now - g_lsfg_last_time < std::chrono::milliseconds(250);
+  const double since_ms = std::chrono::duration<double, std::milli>(now - g_lsfg_last_time).count();
   g_lsfg_last_time = now;
   if (own)
     std::swap(g_lsfg_target, g_lsfg_other);
@@ -1006,18 +1046,31 @@ void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
     s.overlay_hook(cmd, t.framebuffer.get(), out_w, out_h);
   overlay::DrawLocked(cmd, out_w, out_h);
   cmd->setFramebuffer(nullptr);
-  bool generated = false;
-  if (last_valid && MakeLsfgTargetLocked(s, g_lsfg_generated, out_w, out_h, format)) {
-    const plume::RenderTextureBarrier before[3] = {
-        plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::SHADER_READ),
-        plume::RenderTextureBarrier(g_lsfg_other.texture.get(), plume::RenderTextureLayout::SHADER_READ),
-        plume::RenderTextureBarrier(g_lsfg_generated.texture.get(), plume::RenderTextureLayout::COLOR_WRITE)};
-    cmd->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, before, 3);
-    generated = temporal::GenerateLocked(t.slot, g_lsfg_other.slot, g_lsfg_generated.framebuffer.get(), out_w, out_h,
-                                         format);
+  lsfg_present::Generated generated;
+  generated.own = own;
+  if (own) {
+    cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
+                  plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+    const bool known = temporal::PrepareLocked(t.slot, out_w, out_h, last_valid) && last_valid;
+    g_timeline.Next(since_ms, known);
+    if (g_timeline.count)
+      cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
+                    plume::RenderTextureBarrier(g_lsfg_other.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+    for (uint32_t i = 0; i < g_timeline.count; ++i) {
+      LsfgTarget &g = g_lsfg_generated[i];
+      if (!MakeLsfgTargetLocked(s, g, out_w, out_h, format))
+        break;
+      cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
+                    plume::RenderTextureBarrier(g.texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
+      if (!temporal::GenerateLocked(t.slot, g_lsfg_other.slot, g_timeline.when[i], g.framebuffer.get(), out_w, out_h, format))
+        break;
+      cmd->setFramebuffer(nullptr);
+      cmd->barriers(plume::RenderBarrierStage::COPY,
+                    plume::RenderTextureBarrier(g.texture.get(), plume::RenderTextureLayout::COPY_SOURCE));
+      generated.images[generated.count++] = &static_cast<plume::Deko3DTexture *>(g.texture.get())->image;
+    }
     cmd->setFramebuffer(nullptr);
-    cmd->barriers(plume::RenderBarrierStage::COPY,
-                  plume::RenderTextureBarrier(g_lsfg_generated.texture.get(), plume::RenderTextureLayout::COPY_SOURCE));
+    generated.real = g_timeline.real || generated.count < g_timeline.count;
   }
   g_lsfg_last_valid = own;
   cmd->barriers(plume::RenderBarrierStage::COPY,
@@ -1026,16 +1079,14 @@ void PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
   const uint32_t submitted = (s.frame + kFramesInFlight - 1) % kFramesInFlight;
   auto *swap = static_cast<plume::Deko3DSwapChain *>(s.swap_chain.get());
   const DkImage *dk_image = &static_cast<plume::Deko3DTexture *>(t.texture.get())->image;
-  const DkImage *generated_image =
-      generated ? &static_cast<plume::Deko3DTexture *>(g_lsfg_generated.texture.get())->image : nullptr;
   if (detail::SubmitWasStaged(submitted)) {
-    StageLsfgArgs args{swap, dk_image, s.fences[submitted].get(), generated_image, own};
+    StageLsfgArgs args{swap, dk_image, s.fences[submitted].get(), generated};
     g_last_present_call = banjo::renut_gpu::record::StageCall(&StageLsfgCall, &args, sizeof(args));
     banjo::renut_gpu::record::Hand();
     g_present_staged = true;
     return;
   }
-  lsfg_present::SubmitFrame(swap, *dk_image, generated_image, own);
+  lsfg_present::SubmitFrame(swap, *dk_image, generated);
 }
 #endif
 
@@ -1316,7 +1367,7 @@ void NotePresentFence(plume::RenderCommandFence *fence) {
 void StageLsfgCall(const void *a) {
   StageLsfgArgs args;
   std::memcpy(&args, a, sizeof(args));
-  lsfg_present::SubmitFrame(args.swap_chain, *args.image, args.generated, args.own);
+  lsfg_present::SubmitFrame(args.swap_chain, *args.image, args.generated);
   NotePresentFence(args.fence);
 }
 #endif

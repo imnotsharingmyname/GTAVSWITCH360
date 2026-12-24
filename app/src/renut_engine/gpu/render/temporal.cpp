@@ -22,18 +22,27 @@
 #include <rex/cvar.h>
 
 #include "host_shaders/smaa_vs.spirv.h"
+#include "host_shaders/ui_flow_ps.spirv.h"
+#include "host_shaders/ui_flow_sum_ps.spirv.h"
 #include "host_shaders/ui_frame_ps.spirv.h"
+#include "host_shaders/ui_luma_ps.spirv.h"
 #include "host_shaders/ui_motion_ps.spirv.h"
 #include "host_shaders/ui_temporal_ps.spirv.h"
 #if defined(PLUME_DEKO3D)
 #include "host_shaders/smaa_vs.deko3d.h"
+#include "host_shaders/ui_flow_ps.deko3d.h"
+#include "host_shaders/ui_flow_sum_ps.deko3d.h"
 #include "host_shaders/ui_frame_ps.deko3d.h"
+#include "host_shaders/ui_luma_ps.deko3d.h"
 #include "host_shaders/ui_motion_ps.deko3d.h"
 #include "host_shaders/ui_temporal_ps.deko3d.h"
 #endif
 #if defined(_WIN32)
 #include "host_shaders/smaa_vs.dxil.h"
+#include "host_shaders/ui_flow_ps.dxil.h"
+#include "host_shaders/ui_flow_sum_ps.dxil.h"
 #include "host_shaders/ui_frame_ps.dxil.h"
+#include "host_shaders/ui_luma_ps.dxil.h"
 #include "host_shaders/ui_motion_ps.dxil.h"
 #include "host_shaders/ui_temporal_ps.dxil.h"
 #endif
@@ -58,6 +67,8 @@ namespace {
 constexpr plume::RenderFormat kFormat = plume::RenderFormat::R10G10B10A2_UNORM;
 constexpr plume::RenderFormat kMotionFormat = plume::RenderFormat::R16G16_FLOAT;
 constexpr uint32_t kMotionWidth = 640, kMotionHeight = 360;
+constexpr plume::RenderFormat kLumaFormat = plume::RenderFormat::R8_UNORM;
+constexpr uint32_t kLumaWidth = 320, kLumaHeight = 180, kFlowWidth = 160, kFlowHeight = 90;
 
 struct Matrix {
   double m[4][4] = {};
@@ -254,10 +265,14 @@ void Draw(VideoState &s, const plume::RenderFramebuffer *target, const plume::Re
 // The frame generation's: the camera's motion and the two shaders.
 struct Generator {
   bool failed = false, wanted = false;
-  std::unique_ptr<plume::RenderShader> vs, motion_ps, frame_ps;
-  std::unique_ptr<plume::RenderPipeline> motion_pipeline, frame_pipeline;
+  std::unique_ptr<plume::RenderShader> vs, motion_ps, frame_ps, luma_ps, flow_ps, sum_ps;
+  std::unique_ptr<plume::RenderPipeline> motion_pipeline, frame_pipeline, luma_pipeline, flow_pipeline, sum_pipeline;
   plume::RenderFormat frame_format = plume::RenderFormat::UNKNOWN;
   Target motion;
+  Target luma[2], flow, total;  // PrepareLocked's
+  uint32_t luma_newest = 0;
+  bool luma_valid = false;
+  uint32_t made = 0, pictures = 0, unknown = 0;  // for the log
   uint64_t drawn_frame = 0;
   bool ready = false;  // the motion of the frame about to be presented
 } g_generator;
@@ -331,7 +346,9 @@ void NewFrameLocked() {
   }
   if (!g_on) {
     if (was) {
-      g_generator.motion.Release();
+      for (Target *t : {&g_generator.motion, &g_generator.luma[0], &g_generator.luma[1], &g_generator.flow, &g_generator.total})
+        t->Release();
+      g_generator.luma_valid = g_generator.ready = false;
       g_depth = nullptr;
       g_now = g_last = {};
     }
@@ -533,17 +550,86 @@ bool MotionLocked() {
   return true;
 }
 
-bool GenerateLocked(uint32_t current_slot, uint32_t last_slot, const plume::RenderFramebuffer *target, uint32_t width,
-                    uint32_t height, plume::RenderFormat format) {
+namespace {
+bool MakeFlow(VideoState &s) {
+  Generator &g = g_generator;
+  if (!g.sum_pipeline) {
+    if (!g.vs)
+      g.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_vs), "smaa_vs");
+    g.luma_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_luma_ps), "ui_luma_ps");
+    g.flow_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_flow_ps), "ui_flow_ps");
+    g.sum_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_flow_sum_ps), "ui_flow_sum_ps");
+    g.luma_pipeline = MakePass(s, g.vs.get(), g.luma_ps.get(), kLumaFormat);
+    g.flow_pipeline = MakePass(s, g.vs.get(), g.flow_ps.get(), kMotionFormat);
+    g.sum_pipeline = MakePass(s, g.vs.get(), g.sum_ps.get(), kMotionFormat);
+  }
+  if (!g.luma_pipeline || !g.flow_pipeline || !g.sum_pipeline)
+    return false;
+  if (g.total.framebuffer)
+    return true;
+  return MakeTarget(s, g.luma[0], kLumaWidth, kLumaHeight, kLumaFormat, "gtav brightness") &&
+         MakeTarget(s, g.luma[1], kLumaWidth, kLumaHeight, kLumaFormat, "gtav brightness") &&
+         MakeTarget(s, g.flow, kFlowWidth, kFlowHeight, kMotionFormat, "gtav flow") &&
+         MakeTarget(s, g.total, kMotionWidth, kMotionHeight, kMotionFormat, "gtav motion and flow");
+}
+
+void Fill(VideoState &s, Target &t, const plume::RenderPipeline *pipeline, uint32_t width, uint32_t height,
+          const Push &push) {
+  const plume::RenderTextureBarrier write(t.texture.get(), plume::RenderTextureLayout::COLOR_WRITE);
+  s.command_list->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, &write, 1);
+  Draw(s, t.framebuffer.get(), pipeline, width, height, push);
+  const plume::RenderTextureBarrier read(t.texture.get(), plume::RenderTextureLayout::SHADER_READ);
+  s.command_list->barriers(plume::RenderBarrierStage::GRAPHICS, nullptr, 0, &read, 1);
+}
+}  // namespace
+
+bool PrepareLocked(uint32_t current_slot, uint32_t width, uint32_t height, bool follows) {
   VideoState &s = State();
   Generator &g = g_generator;
   const bool ready = g.ready && g.motion.framebuffer;
   g.ready = false;
-  if (current_slot == kInvalidDescriptor || last_slot == kInvalidDescriptor || !target || !s.command_list)
+  if (g.failed || current_slot == kInvalidDescriptor || !s.command_list)
+    return false;
+  if (!MakeFlow(s)) {
+    g.failed = true;
+    RGPU_WARN("[frame motion] its motion search could not be made: LSFG instead");
+    return false;
+  }
+  static const uint32_t kLabel = gpu_profile::Label("frame motion");
+  gpu_profile::Mark(s, kLabel);
+  g.luma_newest ^= 1;
+  Push push{};
+  push.rows[0][0] = 1.0f / float(width);
+  push.rows[0][1] = 1.0f / float(height);
+  push.color = current_slot;
+  Fill(s, g.luma[g.luma_newest], g.luma_pipeline.get(), kLumaWidth, kLumaHeight, push);
+  const bool known = ready && follows && g.luma_valid;
+  g.luma_valid = true;
+  ++g.pictures;
+  g.unknown += !known;
+  if (g.pictures == 1800) {
+    RGPU_INFO("[frame motion] 1800 pictures at {}x{}: {} frames generated between them; {} without a known motion (shown "
+              "as they are)", width, height, g.made, g.unknown);
+    g.pictures = g.made = g.unknown = 0;
+  }
+  if (!known)
+    return false;
+  push.color = g.luma[g.luma_newest].slot;
+  push.depth = g.luma[g.luma_newest ^ 1].slot;
+  push.history = g.motion.slot;
+  Fill(s, g.flow, g.flow_pipeline.get(), kFlowWidth, kFlowHeight, push);
+  push.color = g.flow.slot;
+  Fill(s, g.total, g.sum_pipeline.get(), kMotionWidth, kMotionHeight, push);
+  return true;
+}
+
+bool GenerateLocked(uint32_t current_slot, uint32_t last_slot, float when, const plume::RenderFramebuffer *target,
+                    uint32_t width, uint32_t height, plume::RenderFormat format) {
+  VideoState &s = State();
+  Generator &g = g_generator;
+  if (current_slot == kInvalidDescriptor || last_slot == kInvalidDescriptor || !target || !s.command_list || g.failed)
     return false;
   if (!g.frame_pipeline || g.frame_format != format) {
-    if (!g.vs)
-      g.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_vs), "smaa_vs");
     if (!g.frame_ps)
       g.frame_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(ui_frame_ps), "ui_frame_ps");
     g.frame_pipeline = MakePass(s, g.vs.get(), g.frame_ps.get(), format);
@@ -555,20 +641,14 @@ bool GenerateLocked(uint32_t current_slot, uint32_t last_slot, const plume::Rend
     }
   }
   Push push{};
+  push.rows[0][0] = when;
   push.color = current_slot;
-  push.depth = last_slot;                              // ui_frame_ps.hlsl: last
-  push.history = ready ? g.motion.slot : current_slot;  // motion
-  push.flags = ready ? 0u : 1u;
+  push.depth = last_slot;         // ui_frame_ps.hlsl: last
+  push.history = g.total.slot;    // motion
   static const uint32_t kLabel = gpu_profile::Label("generated frame");
   gpu_profile::Mark(s, kLabel);
   Draw(s, target, g.frame_pipeline.get(), width, height, push);
-  static uint32_t made = 0, still = 0;
-  still += !ready;
-  if (++made == 1800) {
-    RGPU_INFO("[frame motion] 1800 frames generated at {}x{}: {} without the camera's motion (the real frame twice)",
-              width, height, still);
-    made = still = 0;
-  }
+  ++g.made;
   return true;
 }
 

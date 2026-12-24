@@ -31,10 +31,14 @@ bool MotionLocked();
 void WantMotionLocked(bool wanted);
 bool DynamicOn();  // gtav_picture 4 and 5: the 3D's lines follow the GPU's time (surfaces.cpp)
 bool FrameMotionOn();  // gtav_frame_motion
-// The picture half way between two finished ones of this size, into 'target'. 'last_slot' is kInvalidDescriptor when
-// there is none: false. false: not drawn.
-bool GenerateLocked(uint32_t current_slot, uint32_t last_slot, const plume::RenderFramebuffer *target, uint32_t width,
-                    uint32_t height, plume::RenderFormat format);
+// Once a finished picture ('current_slot', width x height), before GenerateLocked: what moved since the last one, the
+// camera's motion and the objects'. 'follows': the last call's picture is the one before this. false: not known (a cut, a
+// menu, the first picture), so nothing is to be generated.
+bool PrepareLocked(uint32_t current_slot, uint32_t width, uint32_t height, bool follows);
+// The picture at 'when' (0 the last, 1 the current) between two finished ones of this size, into 'target'. false: not
+// drawn.
+bool GenerateLocked(uint32_t current_slot, uint32_t last_slot, float when, const plume::RenderFramebuffer *target,
+                    uint32_t width, uint32_t height, plume::RenderFormat format);
 void ForgetTargetLocked(const HostSurface *surface);
 
 }  // namespace temporal
