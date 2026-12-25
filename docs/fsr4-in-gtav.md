@@ -102,3 +102,22 @@ the game's ratios (v4/game4.py, a still world under a moving camera) the rule ha
 at 612 and 25.82 at 720; the network 23.67 to 25.78; 720 lines drawn outright, without SMAA, 22.31. The rule flickers a little
 more than the outright picture below 720 lines (6.05 against 5.26 at 540). The network wins only where things move by
 themselves (23.63 against 22.82 at 540). So `gtav_temporal_net` is off by default and the shipped upscaler is the fixed rule.
+
+## 2026-12-25: console test of 2aa6d81e, and what followed (EXPERIMENTAL, not run on the console yet)
+
+About 85 seconds on battery, the first of them loading. GPU 21.6 to 23.8 ms a frame (27 to 33 before), 29.6 to 40.7 fps by 10
+seconds: in the slow ones the GPU was at 21.6 ms, so the CPU holds the frame there. The main thread works about 23 ms of a
+33.7 ms frame. 576 to 540 lines saved 1 to 1.7 ms. The picture was found blurry. Two causes:
+
+- textures: fewer lines take smaller mip levels. `gtav_temporal_lod_bias` (-0.3) and the ratio of the lines go into the
+  samplers' LOD bias now.
+- at 720 lines the shift stayed on, but neither the temporal pass nor RCAS ran. Both run at every size now.
+
+Also: `gtav_temporal_low` (576) is the fewest lines; where the CPU holds the frame, the GPU's time budget grows to 85 % of the
+frame; the shader's spread is tighter (see its head); `gtav_thread_home` (2) compares the main thread alone on core 0 with the
+threads as before, by turns of 10 s from 90 s after the start, keeps the faster one and logs `[thread home]`.
+
+Main thread, from the console profile of efa62f05 (1613 running samples over 808 functions, the largest 4.7 %): no one slow
+function. The largest, sub_8281CCF0, stood on three dependent loads. `app/src/cpu/hot/prefetch_rules.txt` loads them ahead in
+sub_82710F08's list walk (at most about 4 % of the thread's work; not measured on the console yet). The rule was put into
+app/generated/hot/n_82710F08.h by hand: tools/localize_native.py run bare lacks post_codegen's data and rewrites every copy.

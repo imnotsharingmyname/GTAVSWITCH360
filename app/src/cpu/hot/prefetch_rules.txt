@@ -1,0 +1,15 @@
+# Early loads for the localized copies: <function> <label> <statement> (tools/localize_native.py, load_prefetch_rules).
+# Hints only: no statement here may change a value the game sees.
+#
+# sub_82710F08, 2026-12-25: walks a list of 16-byte entries (r29 to r25; +0 the entity) and calls sub_8281CCF0 for each.
+# Console profile of efa62f05: 64 of the main thread's 1613 running samples stood on that call's three dependent loads,
+# entity+40 -> +8 -> +12 -> table[index].4. The game's own hints are one entity ahead (Xbox 360) and stop at +40. Here: the
+# entity 5 entries ahead, its +40 at 3, that one's +8 at 2, the table's line at 1. The loads are those the game makes for
+# the same entry a little later, behind the same tests: past the end the
+# current entry stands in, for types 3 and 4 and null pointers the list itself.
+# Written so that the function's profile (PGO) stays: GCC drops it, without a word (-Wno-coverage-mismatch), when the flow
+# graph has another number of arcs. A comparison used as a mask becomes a branch (hence the sign bits behind an empty asm),
+# REX_PREFETCH_GUEST has one, and each __builtin_prefetch counts as an arc (hence one asm; r29 is named as its output so
+# that it is neither volatile nor removed, and is not changed). Check: compile banjo_hot_shard_6.cpp under its own object
+# name with -Wcoverage-mismatch; "number of counters ... sub_82710F08" must not appear.
+sub_82710F08 loc_82710F68 { const uint32_t pe = r29.u32, pl = r25.u32 - r29.u32; uint32_t k5 = uint32_t(int32_t(80u - pl) >> 31); __asm__("" : "+r"(k5)); uint32_t k3 = uint32_t(int32_t(48u - pl) >> 31); __asm__("" : "+r"(k3)); uint32_t k2 = uint32_t(int32_t(32u - pl) >> 31); __asm__("" : "+r"(k2)); uint32_t k1 = uint32_t(int32_t(16u - pl) >> 31); __asm__("" : "+r"(k1)); const uint32_t a5 = REX_LOAD_D_U32(pe + (80u & k5), 0), a3 = REX_LOAD_D_U32(pe + (48u & k3), 0), a2 = REX_LOAD_D_U32(pe + (32u & k2), 0), a1 = REX_LOAD_D_U32(pe + (16u & k1), 0); const uint32_t h2 = REX_LOAD_D_U32(a2, 40), t2 = (uint32_t(REX_LOAD_D_U8(a2, 20)) - 3u) >> 1; uint32_t x2 = uint32_t(int32_t(h2 | (0u - h2)) >> 31); __asm__("" : "+r"(x2)); uint32_t y2 = uint32_t(int32_t(t2 | (0u - t2)) >> 31); __asm__("" : "+r"(y2)); const uint32_t m2 = x2 & y2, o2 = REX_LOAD_D_U32((h2 & m2) | (pe & ~m2), 8) & m2; const uint32_t h1 = REX_LOAD_D_U32(a1, 40), t1 = (uint32_t(REX_LOAD_D_U8(a1, 20)) - 3u) >> 1; uint32_t x1 = uint32_t(int32_t(h1 | (0u - h1)) >> 31); __asm__("" : "+r"(x1)); uint32_t y1 = uint32_t(int32_t(t1 | (0u - t1)) >> 31); __asm__("" : "+r"(y1)); const uint32_t m1 = x1 & y1, o1 = REX_LOAD_D_U32((h1 & m1) | (pe & ~m1), 8) & m1; uint32_t z1 = uint32_t(int32_t(o1 | (0u - o1)) >> 31); __asm__("" : "+r"(z1));  __asm__("prfm pldl1keep, [%1]\n\tprfm pldl1keep, [%1, #64]\n\tprfm pldl1keep, [%2]\n\tprfm pldl1keep, [%3]\n\tprfm pldl1keep, [%4]" : "+r"(r29.u64) : "r"(base + uint32_t(a5)), "r"(base + uint32_t(REX_LOAD_D_U32(a3, 40))), "r"(base + uint32_t(o2)), "r"(base + uint32_t(REX_LOAD_D_U32(0x83DE0000u, 244) + (REX_LOAD_D_U32((o1 & z1) | (pe & ~z1), 12) << 3)))); }

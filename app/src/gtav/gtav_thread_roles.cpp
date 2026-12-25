@@ -43,6 +43,11 @@ REXCVAR_DEFINE_BOOL(gtav_thread_waited_raise, false, "GTAV",
                     "traversal jobs sub_835A0950 and the traversal results they publish, sub_83587E50) get "
                     "gtav_thread_main_priority instead of their role's, from the first such job on")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(gtav_thread_home, 2, "GTAV",
+                     "The main thread keeps core 0 to itself while it has work: only there, above every other game "
+                     "thread, and the game's audio engine on cores 1-3. 0 off, 1 on, 2 both by turns from the second "
+                     "minute on, then the faster one ([thread home])")
+    .range(0, 2);
 
 namespace {
 
@@ -115,6 +120,64 @@ bool SetPriority(unsigned handle, int priority) {
 #endif
 }
 
+std::atomic<bool> g_home{false};  // the main thread on core 0 alone (gtav_thread_home)
+constexpr int kHomePriority = 0x37;  // above the audio engine's 0x38
+
+// On the main thread, its own cores: no thread is moved by another one.
+void SetHome(bool on) {
+#if REX_PLATFORM_SWITCH
+  if (on == g_home.load(std::memory_order_relaxed)) return;
+  if (!(RexSwitchProcessCoreMask() & 1u)) return;
+  if (!RexSwitchSetCurrentThreadCoresWithSystem(on ? 0 : -1, on ? 0x1u : 0xFu)) return;
+  g_home.store(on, std::memory_order_relaxed);
+  g_added.store(true, std::memory_order_release);
+#else
+  (void)on;
+#endif
+}
+
+// Both placements by turns of 10 s, the first second of each left out, for four minutes; then the one with the shorter
+// frames. Frames over 100 ms (loading, menus) do not count.
+void TickHome(std::chrono::steady_clock::time_point now) {
+  using namespace std::chrono;
+  static const int mode = REXCVAR_GET(gtav_thread_home);
+  static const steady_clock::time_point start = now;
+  static steady_clock::time_point last = now, turn = now;
+  static double ms[2] = {};
+  static uint32_t frames[2] = {};
+  static int turns = -1;
+  const double frame = duration<double, std::milli>(now - last).count();
+  last = now;
+  constexpr int kTurns = 24;
+  if (mode != 2) {
+    SetHome(mode == 1);
+    return;
+  }
+  if (turns >= kTurns || now - start < seconds(90)) return;
+  if (turns < 0) {
+    turns = 0;
+    turn = now;
+    SetHome(true);
+    return;
+  }
+  if (frame < 100.0 && now - turn > seconds(1)) {
+    const int on = g_home.load(std::memory_order_relaxed);
+    ms[on] += frame;
+    ++frames[on];
+  }
+  if (now - turn < seconds(10)) return;
+  turn = now;
+  if (++turns < kTurns) {
+    SetHome(((turns + 1) / 2) % 2 == 0);  // on, off, off, on: a scene that grows heavier counts the same for both
+    return;
+  }
+  const double without = frames[0] ? ms[0] / frames[0] : 0.0, with = frames[1] ? ms[1] / frames[1] : 0.0;
+  const bool keep = frames[0] && frames[1] && with < without;
+  SetHome(keep);
+  REXLOG_INFO("[thread home] {:.2f} ms a frame with core 0 kept for the main thread ({} frames), {:.2f} without ({} "
+              "frames): {}", with, frames[1], without, frames[0], keep ? "kept" : "not kept");
+}
+
 void ApplyRoles() {
   std::lock_guard<std::mutex> lock(g_mutex);
   for (Entry& e : g_threads) {
@@ -126,7 +189,9 @@ void ApplyRoles() {
                   e.entry, e.function, RoleName(role), e.peak);
       e.role = role;
     }
-    const int want = Wanted(role, e.waited);
+    const int want = role == Role::kMain && g_home.load(std::memory_order_relaxed) && REXCVAR_GET(gtav_thread_roles)
+                         ? kHomePriority
+                         : Wanted(role, e.waited);
     if (want == e.applied) continue;
     if (SetPriority(e.handle, want)) e.applied = want;
   }
@@ -146,6 +211,9 @@ extern "C" void RexAppGuestThreadStarting(uint32_t entry, uint32_t context, uint
   e.peak = thread->priority();
 #if REX_PLATFORM_SWITCH
   e.handle = RexSwitchHandleFor(pthread_self());
+  // The audio engine never waits behind the main thread on core 0 (gtav_thread_home).
+  if (REXCVAR_GET(gtav_thread_home) != 0 && e.peak == kTimeCritical && (RexSwitchProcessCoreMask() & 0xEu))
+    RexSwitchSetCurrentThreadCoresWithSystem(-1, 0xEu);
 #endif
   REXLOG_INFO("[thread-roles] {} starts at {:08X}: context {:08X}, its first words {:08X} {:08X}, processor {}, the "
               "game's priority {}{}",
@@ -179,6 +247,7 @@ void TickThreadRoles() {
   static clock::time_point next_scan{};
 
   const clock::time_point now = clock::now();
+  TickHome(now);
   const bool added = g_added.exchange(false, std::memory_order_acq_rel);
   if (!added && now < next_scan) return;
   next_scan = now + std::chrono::milliseconds(500);

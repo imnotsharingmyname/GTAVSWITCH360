@@ -446,6 +446,8 @@ uint32_t ResolveSourceStagingSlotLocked(plume::RenderFormat format, uint32_t wid
 // Bindless sampler slot matching the device fetch constant's sampler state.
 // 'lod_scale' (TextureBinding::lod_scale): a texture with host levels, which
 // are sampled to LOD log2(lod_scale) with linear blending between them.
+// GTAVSWITCH360 (2026-12-25): added to every mipmapped texture's own LOD bias (render/temporal.cpp's picture).
+void SetLodBiasLocked(float bias);
 uint32_t SamplerSlotLocked(const TextureFetch &device_fetch, RenderScale lod_scale = {});
 // Port 482 (sd_renut_scale_ratio_keys, on): the sampler and viewport caches keyed on a scale code's ratio too.
 bool ScaleRatioKeysOn();

@@ -57,6 +57,9 @@ REXCVAR_DEFINE_BOOL(gtav_sharpen_native, false, "GTAV",
                     "The 3D picture sharpened (FSR 1's RCAS, banjo_renut_upscale_sharpness) when it is drawn at the "
                     "display's own height too, not only after enlarging. Set by gtav_picture = 2");
 
+REXCVAR_DEFINE_DOUBLE(gtav_temporal_sharpness, 0.15, "GTAV",
+                      "gtav_picture 4 and 5: RCAS after the frames are put together, in stops below its most (0: the most)")
+    .range(-1.0, 4.0);
 REXCVAR_DEFINE_BOOL(gtav_sharpen_swap, true, "GTAV",
                     "gtav_sharpen_native: the target gives its image to the pass and takes a second one, instead of being "
                     "copied first. The same pixels, one full-screen pass less. false: copied");
@@ -481,7 +484,7 @@ bool SharpenInPlaceLocked(HostSurface *surface) {
   VideoState &s = State();
   UiScalePass &p = g_pass;
   static uint64_t last_frame = ~0ull;  // once a frame, as SMAA
-  const double stops = banjo::renut_gpu::UpscaleSharpness();
+  const double stops = temporal::g_enlarge ? REXCVAR_GET(gtav_temporal_sharpness) : banjo::renut_gpu::UpscaleSharpness();
   if (stops < 0.0 || last_frame == TextureFrameLocked())
     return false;
   plume::RenderPipeline *copy = Pipeline(s, surface->format, kBilinear), *rcas = Pipeline(s, surface->format, kRcas);
@@ -489,6 +492,38 @@ bool SharpenInPlaceLocked(HostSurface *surface) {
   HostSurface *const colors[] = {surface};
   plume::RenderFramebuffer *target = GetFramebufferLocked(colors, 1, nullptr);
   const uint32_t width = surface->scale.Size(surface->width), height = surface->scale.Size(surface->height);
+  // GTAVSWITCH360 (2026-12-25): the 3D at the display's own size is shifted every frame as well, so it is put together
+  // too (until now this size had the shift but neither the pass, SMAA nor RCAS: soft and unsteady).
+  if (temporal::g_enlarge && rcas && slot != kInvalidDescriptor && target) {
+    TransitionSurfaceLocked(surface, plume::RenderTextureLayout::SHADER_READ);
+    const uint32_t made = temporal::ResolveLocked(slot, width, height, width, height);
+    if (made != kInvalidDescriptor) {
+      last_frame = TextureFrameLocked();
+      static const uint32_t kLabel = gpu_profile::Label("UI sharpen");
+      gpu_profile::Mark(s, kLabel);
+      TransitionSurfaceLocked(surface, plume::RenderTextureLayout::COLOR_WRITE);
+      plume::RenderCommandList *cmd = s.command_list;
+      UtilityPush push{};
+      push.scale[0] = 1.0f / float(width);
+      push.scale[1] = 1.0f / float(height);
+      push.translate[0] = float(width);
+      push.translate[1] = float(height);
+      push.texture_index = made;
+      push.sampler_index = kPointClampSamplerSlot;
+      push.param0 = float(std::exp2(-stops));
+      cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+      cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+      cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+      cmd->setFramebuffer(target);
+      cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
+      cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
+      cmd->setPipeline(rcas);
+      cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+      cmd->drawInstanced(3, 1, 0, 0);
+      ++surface->writes;  // banjo_renut_resolve_skip: the target changed
+      return true;
+    }
+  }
   if (rcas && slot != kInvalidDescriptor && REXCVAR_GET(gtav_sharpen_swap) && SharpenSwapLocked(surface, rcas, slot, stops)) {
     last_frame = TextureFrameLocked();
     return true;
@@ -547,7 +582,7 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface) {
       !s.command_list) {
     if (surface && surface->scale == UiScale())
       banjo::renut_gpu::CountUiUpscale(false);
-    if (REXCVAR_GET(gtav_sharpen_native) && !g_pass.failed && surface && !surface->depth && surface->texture &&
+    if ((REXCVAR_GET(gtav_sharpen_native) || temporal::g_enlarge) && !g_pass.failed && surface && !surface->depth && surface->texture &&
         surface->samples == plume::RenderSampleCount::COUNT_1 && surface->scale == UiScale() && !UiRedirectedLocked() &&
         s.command_list)
       return SharpenInPlaceLocked(surface);
@@ -580,7 +615,7 @@ bool UiScaleAfterCompositeLocked(HostSurface *surface) {
   const uint32_t source_height = surface->scale.Size(surface->height);
   const uint32_t width = ui->scale.Size(ui->width);
   const uint32_t height = ui->scale.Size(ui->height);
-  const double stops = banjo::renut_gpu::UpscaleSharpness();
+  const double stops = temporal::g_enlarge ? REXCVAR_GET(gtav_temporal_sharpness) : banjo::renut_gpu::UpscaleSharpness();
   plume::RenderPipeline *rcas = filter == kEasu && stops >= 0.0 ? Pipeline(s, surface->format, kRcas) : nullptr;
   // GTAVSWITCH360 (2026-12-24, gtav_temporal): the picture put together over the frames takes the first pass's place, and
   // the pass below brings it into the target: RCAS, or with sharpening off a plain copy.

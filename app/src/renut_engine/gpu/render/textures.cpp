@@ -234,6 +234,14 @@ struct ScaledSamplerKeyHash {
 std::unordered_map<ScaledSamplerKey, uint32_t, ScaledSamplerKeyHash> g_scaled_samplers;
 std::unordered_map<uint64_t, uint32_t> g_scaled_any;
 std::vector<std::unique_ptr<plume::RenderSampler>> g_sampler_objects;
+// GTAVSWITCH360 (2026-12-25): the samplers of mipmapped textures, made again in their slots when the bias changes.
+struct BiasedSampler {
+  uint32_t slot;
+  size_t object;
+  plume::RenderSamplerDesc desc;  // the game's own bias
+};
+std::vector<BiasedSampler> g_biased_samplers;
+float g_lod_bias = 0.0f;
 uint64_t g_frame = 1;
 
 // Resources D3D::UnlockResource was called on since the last bind that
@@ -3890,6 +3898,31 @@ namespace {
 uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale);
 } // namespace
 
+void SetLodBiasLocked(float bias) {
+  if (bias == g_lod_bias)
+    return;
+  g_lod_bias = bias;
+  auto &s = State();
+  if (!s.device || !s.sampler_set)
+    return;
+  // Only the bias differs, so a frame still being drawn reads the one or the other. The old objects are descriptors
+  // copied into the set (deko3d); elsewhere a frame may still use them, and they are kept.
+  for (BiasedSampler &b : g_biased_samplers) {
+    plume::RenderSamplerDesc d = b.desc;
+    d.mipLODBias += bias;
+    auto sampler = s.device->createSampler(d);
+    if (!sampler)
+      continue;
+    s.sampler_set->setSampler(b.slot, sampler.get());
+#if defined(PLUME_DEKO3D)
+    g_sampler_objects[b.object] = std::move(sampler);
+#else
+    g_sampler_objects.push_back(std::move(sampler));
+#endif
+  }
+  RGPU_INFO("[temporal] texture detail bias {:.2f} ({} samplers)", bias, g_biased_samplers.size());
+}
+
 uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale) {
   // Every draw asks for each of its textures: remember the answer by the
   // fetch constant words the sampler state comes from (clamps in 0, filters,
@@ -4084,6 +4117,15 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
     }
     return made_at_another_ratio(kLinearClampSamplerSlot);  // port 482
   }
+  const bool biased = lod_scale.code == 0 && desc.maxLOD > desc.minLOD;
+  const float own_bias = desc.mipLODBias;
+  if (biased)
+    desc.mipLODBias = own_bias + g_lod_bias;
+  const auto keep = [&](uint32_t at, plume::RenderSamplerDesc d) {
+    d.mipLODBias = own_bias;
+    if (biased)
+      g_biased_samplers.push_back({at, g_sampler_objects.size(), d});
+  };
   auto sampler = s.device->createSampler(desc);
   if (!sampler)
     return made_at_another_ratio(kLinearClampSamplerSlot);  // port 482
@@ -4103,9 +4145,12 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
     }
     auto variant = s.device->createSampler(d);
     s.sampler_set->setSampler(slot + v, variant ? variant.get() : sampler.get());
-    if (variant)
+    if (variant) {
+      keep(slot + v, d);
       g_sampler_objects.push_back(std::move(variant));
+    }
   }
+  keep(slot, desc);
   g_sampler_objects.push_back(std::move(sampler));
   if (scaled_ratio) {  // port 482
     g_scaled_samplers.emplace(ScaledSamplerKey{key, scaled_ratio}, slot);

@@ -2,6 +2,7 @@
  * @file    gpu/render/surfaces.cpp
  */
 #include "renut_engine/gpu/ssasr_host50.h"  // ssasr-nx (2026-11-26, batch 4)
+#include <cmath>
 #include <rex/latched_switch.h>  // port 459
 #include "renut_engine/gpu/render/surfaces.h"
 
@@ -47,6 +48,11 @@
 // on in its toml, with banjo_renut_chain_reuse and banjo_deko3d_scanout_handover off (both read the live header:
 // rehatched-nx turned them off for Angry Birds).
 // Port 395 (Gears-NX): see MakeUiTarget.
+REXCVAR_DEFINE_INT32(gtav_temporal_low, 576, "GTAV",
+                     "gtav_picture 4 and 5: the fewest lines the 3D goes down to in a heavy scene").range(468, 720);
+REXCVAR_DEFINE_DOUBLE(gtav_temporal_lod_bias, -0.3, "GTAV",
+                      "gtav_picture 4 and 5: texture detail beyond the display's own, in mip levels (below 0: finer)")
+    .range(-2.0, 1.0);
 REXCVAR_DEFINE_BOOL(renut_ui_target_keep, true, "Banjo/Renut",
                     "The UI target (the HUD drawn at the display's resolution) kept across the composite target's new "
                     "images while its size, format and samples match (Gears-NX: one made a frame in its cutscenes). "
@@ -840,8 +846,11 @@ void LatchResolutionScaleLocked() {
         if (temporal_now) {
           std::copy(std::begin(g_dynamic_steps[m]), std::end(g_dynamic_steps[m]), steps[m]);
           counts[m] = g_dynamic_count[m];
-          std::copy(std::begin(kOwn), std::end(kOwn), g_dynamic_steps[m]);
-          g_dynamic_count[m] = int(std::size(kOwn));
+          int n = 0;  // from gtav_temporal_low up
+          for (const int32_t lines : kOwn)
+            if (lines >= std::min(REXCVAR_GET(gtav_temporal_low), 720))
+              g_dynamic_steps[m][n++] = lines;
+          g_dynamic_count[m] = n;
         } else {
           std::copy(std::begin(steps[m]), std::end(steps[m]), g_dynamic_steps[m]);
           g_dynamic_count[m] = counts[m];
@@ -955,6 +964,10 @@ void LatchResolutionScaleLocked() {
   }
   ++g_sasrt_frames;  // sasrt-nx (2026-11-09; port 58): once a frame (the Swap's latch)
   temporal::NewFrameLocked();  // GTAVSWITCH360 (render/temporal.cpp)
+  // Fewer lines take smaller mips; the picture put together over the frames can show the display's (2026-12-25).
+  SetLodBiasLocked(temporal::g_enlarge ? float(std::log2(double(scale.Size(720)) / double(ui.Size(720))) +
+                                               REXCVAR_GET(gtav_temporal_lod_bias))
+                                       : 0.0f);
 #if defined(PLUME_DEKO3D)
   // sasrt-nx (2026-11-09 night, sasrt_memory_emergency; port 58): a texture or a block plume could not make since the
   // last frame

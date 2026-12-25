@@ -6,6 +6,10 @@
 //   history Catmull-Rom in 5 reads, held to the colours around the pixel now. Where that fails (what moves with the
 //           camera: the player's car), the picture from the same place on the screen, when it fits better
 // Tuned on nxup's test scenes at 2x in both directions, after RCAS: 24.4 / 34.6 dB, FSR 1 18.6 / 28.4.
+// 2026-12-25: the spread was 2.4 to 1.25. nxup v4/rule7.py, abl7.py, at 576 and 648 lines: things that move by themselves
+// +0.6 to 1.0 dB and 6-11 % less flicker, the camera alone within 0.04 dB and 1 %. At 360 lines, which the game does not
+// use, it loses 0.5 to 0.7 dB where the motion is known. More weight for the new frame gained as much but flickers more
+// under the moving camera, so it stayed out. Not seen on the console.
 #define UTILITY_OWN_TEXTURE_TABLE
 #define UTILITY_OWN_PUSH
 struct TemporalPush
@@ -24,6 +28,14 @@ ConstantBuffer<TemporalPush> g_T : register(b0, space2);
 #endif
 Texture2D<float4> g_Color[] : register(t0, space0);
 SamplerState g_Samplers[] : register(s0, space1);  // 0 linear clamp, 1 point clamp
+
+#ifdef STEERED
+#define SPREAD_STILL 2.4
+#define SPREAD_MOVING 1.25
+#else
+#define SPREAD_STILL 1.5426
+#define SPREAD_MOVING 0.7713
+#endif
 
 float Luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 
@@ -84,7 +96,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     const float moved = saturate(length((before - uv) * g_T.size.zw) * 0.125);
     const float3 mean = (c0 + c1 + c2 + c3 + c4) * 0.2;
     const float3 spread = sqrt(max((c0 * c0 + c1 * c1 + c2 * c2 + c3 * c3 + c4 * c4) * 0.2 - mean * mean, 0.0)) *
-                          lerp(2.4, 1.25, moved);
+                          lerp(SPREAD_STILL, SPREAD_MOVING, moved);
     const float3 least = min(c0, min(min(c1, c2), min(c3, c4))), most = max(c0, max(max(c1, c2), max(c3, c4)));
 #ifdef STEERED
     // -1 to 1 each: how loose the colours are held, the new sample's weight, the pull to it, and the picture from the

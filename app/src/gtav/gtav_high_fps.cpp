@@ -64,9 +64,9 @@ REXCVAR_DEFINE_INT32(gtav_frame_generation, 0, "GTAV",
                      "(EXPERIMENTAL) = this port's own, from the camera's and the objects' motion: a picture for each of the "
                      "screen's 60 refreshes from any number of real frames")
     .range(0, 2);
-REXCVAR_DEFINE_INT32(gtav_temporal_battery_us, 25000, "GTAV",
+REXCVAR_DEFINE_INT32(gtav_temporal_battery_us, 28000, "GTAV",
                      "gtav_picture 4 and 5: the GPU's time a frame in microseconds that the 3D's lines aim at on battery "
-                     "in the modes above 30 fps (25000: 40 fps)")
+                     "in the modes above 30 fps (28000: 35 fps)")
     .range(8000, 40000);
 REXCVAR_DEFINE_INT32(gtav_temporal_charging_us, 18000, "GTAV",
                      "The same while charging (18000: a little over 50 fps)")
@@ -403,8 +403,16 @@ void BeforeGameLimiter(uint8_t* base) {
       if (generation && !own)
         g_gpu_budget_us.store(24000, std::memory_order_relaxed);  // room for the frame between
       else if (cap_mode == 0 || cap_mode > REXCVAR_GET(gtav_balanced_fps))
-        g_gpu_budget_us.store(Charging() ? REXCVAR_GET(gtav_temporal_charging_us) : REXCVAR_GET(gtav_temporal_battery_us),
+      {
+        // 2026-12-25: where the CPU holds the frame, the GPU's spare time goes into lines (console, 2aa6d81e: 540 lines
+        // at 21.6 ms of GPU in frames of 33.8). Where the GPU holds it, 85 % of the frame is under its own time, so this
+        // never keeps the lines up.
+        static double smooth_ms = 25.0;
+        if (frame_ms < 100.0) smooth_ms += (frame_ms - smooth_ms) * 0.02;
+        const int32_t least = Charging() ? REXCVAR_GET(gtav_temporal_charging_us) : REXCVAR_GET(gtav_temporal_battery_us);
+        g_gpu_budget_us.store(std::clamp(int32_t(smooth_ms * 850.0), least, std::max(least, int32_t(30000))),
                               std::memory_order_relaxed);
+      }
     }
     const int cap_now = g_cap_now.load(std::memory_order_relaxed);
     Detail(!profile && REXCVAR_GET(gtav_auto_detail), now, cap_now ? cap_now : cap, frame_ms, wait_ms);
