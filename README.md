@@ -4,7 +4,7 @@
 Xbox 360 copy.** Developed and tested on a real Switch Lite.
 
 > [!WARNING]
-> **Early version.** Rain is not shown, some rendering bugs remain and the game can crash. The newest changes are marked
+> **Still in development.** The game plays well on our Switch Lite, rain included. The newest changes are marked
 > EXPERIMENTAL in the commit history: not all of them have run on a console yet.
 
 ## Our work
@@ -43,7 +43,7 @@ card.
 | Area | State |
 | --- | --- |
 | Story, free roam, driving | Playable; not every mission has been checked |
-| Picture | Works; a few rendering problems remain |
+| Picture | Works, rain and weather included |
 | Sound, saving | Work |
 | Menus | The game's own; the port's settings are rows in its pause menu |
 | Buttons | Switch button icons in hints and menus, a Switch on the controls screen |
@@ -90,9 +90,8 @@ Started from its own HOME menu icon, the game gets the Switch's fourth CPU core.
 
 ## Known problems
 
-- Rain is not shown.
 - Driving through the city stays around 30 fps, with dips.
-- Some rendering bugs remain, and the game can crash.
+- Not every mission has been checked, so a problem we have not seen is possible: please open an issue.
 
 ## Building and installing
 
