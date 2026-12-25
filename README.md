@@ -1,23 +1,33 @@
 # GTAVSWITCH360
 
-**Grand Theft Auto V running natively on the Nintendo Switch and Switch Lite, with frame generation, built from your
-own Xbox 360 copy.** No emulator.
+**Our build of Grand Theft Auto V for the Nintendo Switch and Switch Lite: native, no emulator, made from your own
+Xbox 360 copy.** Developed and tested on a real Switch Lite.
 
 > [!WARNING]
-> **Early version.** Rain is not shown, some rendering bugs remain and the game can crash.
+> **Early version.** Rain is not shown, some rendering bugs remain and the game can crash. The newest changes are marked
+> EXPERIMENTAL in the commit history: not all of them have run on a console yet.
 
-## What GTAVSWITCH360 adds
+## Our work
 
-- **Frame generation on the Switch**: LSFG at 30 real → 60 shown, with shaders made on your own computer from **your
-  own** Lossless Scaling `Lossless.dll` (3.2.2 or later). Measured on a Switch Lite: [PROGRESS.md](PROGRESS.md).
-- **Real / shown FPS counter** in the top-left corner, so you see both the game's frames and the frames on screen.
-- **Handheld settings tuned for frame generation**: dynamic resolution between 432 and 648 lines against a fixed GPU
-  budget that leaves frame generation its share, and a sharper FSR 1 picture.
+GTAVSWITCH360 is a derivative of [gtav-nx](https://github.com/LoLrD/gtav-nx), which gave it its base (see
+[Credits](#credits)). What we have added and changed on top:
+
+- **Our own 720p upscaler**: the 3D is drawn at 576 to 720 lines, by how heavy the scene is, and put together into 720p
+  from the frames before it, with camera jitter, the game's depth, texture detail matched to 720p and sharpening
+  ([how it works](docs/fsr4-in-gtav.md)). Inspired by FSR 4; it contains no AMD network.
+- **Real frame rates above 30**: the game's 30 fps limit is off in the Performance profile, up to 55.
+- **Power profiles**: Battery, Balanced and Performance set the processor, graphics and memory clocks through Horizon OC,
+  for this game only and within Horizon OC's own limits. They never change the picture.
+- **Frame generation you turn on yourself**: a light one of our own that works at any frame rate, and LSFG at 30 real → 60
+  shown with shaders made from **your own** Lossless Scaling `Lossless.dll` (3.2.2 or later).
+- **Memory leak fixed** in deko3d's command buffers, and stranded graphics memory lent back to the game.
+- **Processor work**: early loads in the game's busiest object list, and thread placements the game compares while you
+  play, keeping the fastest.
+- **Measurements on the console**: fps, 1% lows, battery power, clocks and temperatures in the log, a timed processor
+  recording, and a one-page session report (`tools/session_report.py`).
 - **One-click converter for macOS** ([docs/converter.md](docs/converter.md)): pick your Xbox 360 disc images and Title
   Update 27, your `Lossless.dll` and your console's `prod.keys`; it builds the game, its shader cache, the frame
   generation shaders and a native-looking HOME menu icon into a ready SD-card folder. Windows: planned.
-- **Coming next: SwitchWarp**, a camera reprojection in the spirit of NVIDIA Reflex 2's Frame Warp: the picture follows
-  your stick at the screen's refresh rate, with or without frame generation.
 
 **No game is included, ever.** Not in this repository, not in any release, and there is no ready-made NRO. You bring
 your own discs, Title Update 27, `Lossless.dll` and keys; everything made from them stays on your computer and your SD
@@ -46,27 +56,34 @@ In the pause menu, under Settings. They are kept in `gtav_settings.ini` next to 
 
 | Where | Row | What it does |
 | --- | --- | --- |
-| Graphics | Resolution | How sharp the 3D picture is in handheld mode: 768x432 (default), 1024x576 or 1280x720. Lower is faster. It changes after a restart. The menus and the HUD are always drawn at 720p. |
 | Graphics | Density | How many people and cars are on the streets: 50% (default), 80% or 100% (as on the Xbox 360). Fewer is faster. |
-| Graphics | FSR (sharper picture) | A sharper upscale of the 3D picture. On by default. |
 | Graphics | Full draw distance | Draws far objects and shadows as far as the Xbox 360 does. Off by default: shorter is faster. |
 | Controls | Gyro aiming, Gyro sensitivity | Aim by moving the console while the game aims (ZL). On by default. |
 | Display | Language | The game's language. The game starts in the console's language. |
 
-**L + R + Minus** opens the port's own menu: the performance mode (first row), the cheat menu (the game's cheat codes and a few more, refused during
-missions just as the game refuses its codes) and the achievements list.
+**L + R + Minus** opens the port's own menu:
+
+| Row | Choices |
+| --- | --- |
+| Power profile | Battery, Balanced or Performance. Clock speeds only; needs Horizon OC on the console |
+| Frame generation | Off (default) or On |
+| Cheats and achievements | The game's own cheat codes and a few more, refused during missions as the game does; the achievements list |
+
+The picture is always 720p, the Switch Lite's own resolution. The pause menu still shows its old Resolution and FSR rows;
+they have no effect at present.
 
 ## Performance
 
-Without frame generation: handheld, 768x432, 50% density, stock clocks (no overclock), started from the HOME menu icon,
-measured with the gtav-nx 0.1.0 benchmark script (fixed places and a fixed drive). The 1% low is the frame rate of the slowest 1% of frames.
+Switch Lite in handheld mode **on battery, overclocked** (processor 1963 MHz, graphics 768 MHz, memory 2133 MHz), 100%
+density, frame generation off, about 7 minutes of play (2026-12-25, `b1b130a0`):
 
-| Place | Median fps | 1% low |
-| --- | --- | --- |
-| Legion Square, standing | 30 | 26 |
-| Open country | 30 | 26 |
-| A street at night | 30 | 26 |
-| Driving through Los Santos | 27 | 21 |
+| | Measured |
+| --- | --- |
+| Real fps while driving, minute by minute | 28 to 31 |
+| 1% low | 20 to 23 |
+| Graphics time a frame | 23 to 28 ms |
+
+The game's main thread is what limits it now. 40 fps and more is the goal, not yet the result.
 
 Started from its own HOME menu icon, the game gets the Switch's fourth CPU core. How to make the icon is in
 [docs/building-gtav.md](docs/building-gtav.md#the-home-menu-icon-recommended).
@@ -74,7 +91,7 @@ Started from its own HOME menu icon, the game gets the Switch's fourth CPU core.
 ## Known problems
 
 - Rain is not shown.
-- Driving through the city stays below 30 fps, with dips.
+- Driving through the city stays around 30 fps, with dips.
 - Some rendering bugs remain, and the game can crash.
 
 ## Building and installing
@@ -92,22 +109,6 @@ docker run --rm -v "$PWD:/gtav-nx" -v "/path/to/your/gtav-data:/data:ro" gtav-nx
 Then copy `out/sd/switch/gtav-nx/` (the NRO and its shader cache, `deko3d_shaders.bin`) and your game folder to the SD
 card. When you update, replace both files together. The whole guide, with how to make the game folder from your
 discs: [docs/building-gtav.md](docs/building-gtav.md).
-
-## Built on
-
-GTAVSWITCH360 stands on these open-source projects; their licences and notices are in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-- [gtav-nx](https://github.com/LoLrD/gtav-nx) (LoLrD), from [gtav-recomp](https://github.com/andrewnakas/gtav-recomp)
-  (Andrew Nakas): the GTA V recompilation.
-- [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) and
-  [katamari-nx](https://github.com/ChanseyIsTheBest/katamari-nx), [reNut](https://github.com/masterspike52/reNut),
-  [ReXGlue](https://github.com/rexglue/rexglue-sdk), [plume](https://github.com/renderbag/plume),
-  [XenosRecomp](https://github.com/hedge-dev/XenosRecomp), [devkitPro](https://devkitpro.org) and deko3d.
-- [blacklight_reswitch](https://github.com/lemasterxar5/blacklight_reswitch) and lsfg-deko3d: the LSFG runtime and
-  shader preparer. Lossless Scaling is THS's; this project is not affiliated with it.
-- [Reshade-Asynchronous-Reprojection](https://github.com/xPoiler/Reshade-Asynchronous-Reprojection): the reference for
-  SwitchWarp (planned).
 
 ## Keeping it clean: rules for forks and downstream releases
 
@@ -160,3 +161,19 @@ NRO.
 
 Grand Theft Auto V is a trademark of Take-Two Interactive Software. This project is not affiliated with or endorsed by
 Rockstar Games, Take-Two Interactive, Microsoft or Nintendo.
+
+## Credits
+
+The code we built on, and whose licences ask for these notices; all of them are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+- [gtav-nx](https://github.com/LoLrD/gtav-nx) (LoLrD), from [gtav-recomp](https://github.com/andrewnakas/gtav-recomp)
+  (Andrew Nakas): the GTA V recompilation.
+- [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) and
+  [katamari-nx](https://github.com/ChanseyIsTheBest/katamari-nx), [reNut](https://github.com/masterspike52/reNut),
+  [ReXGlue](https://github.com/rexglue/rexglue-sdk), [plume](https://github.com/renderbag/plume),
+  [XenosRecomp](https://github.com/hedge-dev/XenosRecomp), [devkitPro](https://devkitpro.org) and deko3d.
+- [blacklight_reswitch](https://github.com/lemasterxar5/blacklight_reswitch) and lsfg-deko3d: the LSFG runtime and
+  shader preparer. Lossless Scaling is THS's; this project is not affiliated with it.
+- [Reshade-Asynchronous-Reprojection](https://github.com/xPoiler/Reshade-Asynchronous-Reprojection): the reference for
+  SwitchWarp (planned).
