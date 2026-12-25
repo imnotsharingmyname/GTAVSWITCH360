@@ -121,3 +121,9 @@ Main thread, from the console profile of efa62f05 (1613 running samples over 808
 function. The largest, sub_8281CCF0, stood on three dependent loads. `app/src/cpu/hot/prefetch_rules.txt` loads them ahead in
 sub_82710F08's list walk (at most about 4 % of the thread's work; not measured on the console yet). The rule was put into
 app/generated/hot/n_82710F08.h by hand: tools/localize_native.py run bare lacks post_codegen's data and rewrites every copy.
+
+## 2026-12-25, console run of b1b130a0 (battery, about 7 minutes)
+27.6 to 31.1 real fps a minute once driving, GPU 23 to 28 ms, 3D at 576 to 612 lines: the main thread (64 to 74 % of a core)
+holds the frame. `[thread home]` 32.53 ms against 33.84 ms, but not for what it says: the code ran on the game's render
+thread and set the current thread's cores, so the render thread had core 0 and the main thread only the higher priority.
+`gtav_thread_home` now sets them by handle and compares three placements: nobody, main thread, render thread. Untested.

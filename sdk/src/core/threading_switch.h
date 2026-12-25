@@ -224,6 +224,7 @@ bool RexSwitchMoveCurrentThreadToSystemCore(int priority);
 // system core kept in it (svcSetThreadCoreMask's wrap takes the system core out of a mask of several cores); the
 // process's cores only. False when nothing of the mask is the process's or the call fails.
 bool RexSwitchSetCurrentThreadCoresWithSystem(int preferred, unsigned mask);
+bool RexSwitchSetThreadCoresWithSystemOf(unsigned handle, int preferred, unsigned mask);
 /* banjo-nx (2026-10-27): running under the forwarder banjo_forwarder_program_id names, writes the four-core NPDM to
  * sdmc:/atmosphere/contents/<id>/exefs/main.npdm when it is missing or different (Atmosphere's ExeFS file replacement;
  * it takes effect at the forwarder's next launch). 0 nothing to do, 1 already in place, 2 written, -1 failed.

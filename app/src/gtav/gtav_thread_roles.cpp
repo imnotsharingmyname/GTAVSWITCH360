@@ -43,11 +43,11 @@ REXCVAR_DEFINE_BOOL(gtav_thread_waited_raise, false, "GTAV",
                     "traversal jobs sub_835A0950 and the traversal results they publish, sub_83587E50) get "
                     "gtav_thread_main_priority instead of their role's, from the first such job on")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(gtav_thread_home, 2, "GTAV",
-                     "The main thread keeps core 0 to itself while it has work: only there, above every other game "
-                     "thread, and the game's audio engine on cores 1-3. 0 off, 1 on, 2 both by turns from the second "
-                     "minute on, then the faster one ([thread home])")
-    .range(0, 2);
+REXCVAR_DEFINE_INT32(gtav_thread_home, 3, "GTAV",
+                     "Core 0 kept for one game thread while it has work, the main thread above every other game thread, "
+                     "and the game's audio engine on cores 1-3. 0 off, 1 the main thread, 2 the render thread, 3 all "
+                     "three by turns from the second minute on, then the fastest ([thread home])")
+    .range(0, 3);
 
 namespace {
 
@@ -120,62 +120,87 @@ bool SetPriority(unsigned handle, int priority) {
 #endif
 }
 
-std::atomic<bool> g_home{false};  // the main thread on core 0 alone (gtav_thread_home)
+// Who has core 0 (gtav_thread_home): 0 nobody, 1 the main thread, 2 the render thread.
+std::atomic<int> g_home{0};
 constexpr int kHomePriority = 0x37;  // above the audio engine's 0x38
 
-// On the main thread, its own cores: no thread is moved by another one.
-void SetHome(bool on) {
+// By the threads' handles: this runs on the game's render thread (sub_827B5878). b1b130a0 set the current thread's cores
+// here and so gave core 0 to the render thread.
+void SetHome(int home) {
 #if REX_PLATFORM_SWITCH
-  if (on == g_home.load(std::memory_order_relaxed)) return;
+  if (home == g_home.load(std::memory_order_relaxed)) return;
   if (!(RexSwitchProcessCoreMask() & 1u)) return;
-  if (!RexSwitchSetCurrentThreadCoresWithSystem(on ? 0 : -1, on ? 0x1u : 0xFu)) return;
-  g_home.store(on, std::memory_order_relaxed);
+  bool main_ok = false, render_ok = false;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (const Entry& e : g_threads) {
+      if (!e.thread->is_running()) continue;
+      const bool main = e.thread->main_thread(), render = !main && e.function == kRenderFunction;
+      if (!main && !render) continue;
+      const bool own = home == (main ? 1 : 2);
+      const bool ok = RexSwitchSetThreadCoresWithSystemOf(e.handle, own ? 0 : -1, own ? 0x1u : 0xFu);
+      (main ? main_ok : render_ok) = ok;
+    }
+  }
+  static int logged = 0;
+  if (logged < 3) {
+    ++logged;
+    REXLOG_INFO("[thread home] core 0 for {}: main thread's cores {}, render thread's {}",
+                home == 1 ? "the main thread" : home == 2 ? "the render thread" : "nobody", main_ok ? "set" : "NOT set",
+                render_ok ? "set" : "NOT set");
+  }
+  g_home.store(home, std::memory_order_relaxed);
   g_added.store(true, std::memory_order_release);
 #else
-  (void)on;
+  (void)home;
 #endif
 }
 
-// Both placements by turns of 10 s, the first second of each left out, for four minutes; then the one with the shorter
-// frames. Frames over 100 ms (loading, menus) do not count.
+// The three placements by turns of 10 s, the first second of each left out, for four minutes; then the one with the
+// shortest frames. Frames over 100 ms (loading, menus) do not count.
 void TickHome(std::chrono::steady_clock::time_point now) {
   using namespace std::chrono;
   static const int mode = REXCVAR_GET(gtav_thread_home);
   static const steady_clock::time_point start = now;
   static steady_clock::time_point last = now, turn = now;
-  static double ms[2] = {};
-  static uint32_t frames[2] = {};
+  static double ms[3] = {};
+  static uint32_t frames[3] = {};
   static int turns = -1;
   const double frame = duration<double, std::milli>(now - last).count();
   last = now;
   constexpr int kTurns = 24;
-  if (mode != 2) {
-    SetHome(mode == 1);
+  static constexpr int kOrder[6] = {1, 2, 0, 0, 2, 1};  // a scene that grows heavier counts the same for all three
+  if (mode != 3) {
+    SetHome(mode);
     return;
   }
   if (turns >= kTurns || now - start < seconds(90)) return;
   if (turns < 0) {
     turns = 0;
     turn = now;
-    SetHome(true);
+    SetHome(kOrder[0]);
     return;
   }
   if (frame < 100.0 && now - turn > seconds(1)) {
-    const int on = g_home.load(std::memory_order_relaxed);
-    ms[on] += frame;
-    ++frames[on];
+    const int home = g_home.load(std::memory_order_relaxed);
+    ms[home] += frame;
+    ++frames[home];
   }
   if (now - turn < seconds(10)) return;
   turn = now;
   if (++turns < kTurns) {
-    SetHome(((turns + 1) / 2) % 2 == 0);  // on, off, off, on: a scene that grows heavier counts the same for both
+    SetHome(kOrder[turns % 6]);
     return;
   }
-  const double without = frames[0] ? ms[0] / frames[0] : 0.0, with = frames[1] ? ms[1] / frames[1] : 0.0;
-  const bool keep = frames[0] && frames[1] && with < without;
-  SetHome(keep);
-  REXLOG_INFO("[thread home] {:.2f} ms a frame with core 0 kept for the main thread ({} frames), {:.2f} without ({} "
-              "frames): {}", with, frames[1], without, frames[0], keep ? "kept" : "not kept");
+  double mean[3];
+  int best = 0;
+  for (int i = 0; i < 3; ++i) {
+    mean[i] = frames[i] ? ms[i] / frames[i] : 1e9;
+    if (mean[i] < mean[best]) best = i;
+  }
+  SetHome(best);
+  REXLOG_INFO("[thread home] ms a frame with core 0 for nobody {:.2f} ({} frames), the main thread {:.2f} ({}), the render "
+              "thread {:.2f} ({}): {} kept", mean[0], frames[0], mean[1], frames[1], mean[2], frames[2], best);
 }
 
 void ApplyRoles() {
@@ -189,7 +214,7 @@ void ApplyRoles() {
                   e.entry, e.function, RoleName(role), e.peak);
       e.role = role;
     }
-    const int want = role == Role::kMain && g_home.load(std::memory_order_relaxed) && REXCVAR_GET(gtav_thread_roles)
+    const int want = role == Role::kMain && g_home.load(std::memory_order_relaxed) != 0 && REXCVAR_GET(gtav_thread_roles)
                          ? kHomePriority
                          : Wanted(role, e.waited);
     if (want == e.applied) continue;

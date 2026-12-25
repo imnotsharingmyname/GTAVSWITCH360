@@ -695,6 +695,15 @@ bool RexSwitchSetCurrentThreadCoresWithSystem(int preferred, unsigned mask) {
   return R_SUCCEEDED(__real_svcSetThreadCoreMask(CUR_THREAD_HANDLE, preferred, mask));
 }
 
+// GTAVSWITCH360 (2026-12-25): the same for another thread, by its handle (gtav_thread_home).
+bool RexSwitchSetThreadCoresWithSystemOf(unsigned handle, int preferred, unsigned mask) {
+  EnsureSystemCore();
+  mask &= g_process_mask.load(std::memory_order_relaxed);
+  if (handle == 0 || mask == 0) return false;
+  if (preferred < 0 || (mask & (1u << preferred)) == 0) preferred = -1;
+  return R_SUCCEEDED(__real_svcSetThreadCoreMask(Handle(handle), preferred, mask));
+}
+
 bool RexSwitchMoveCurrentThreadToSystemCore(int priority) {
   const int core = RexSwitchSystemCore();
   if (core < 0) return false;
